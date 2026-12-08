@@ -23,6 +23,39 @@
 #include "serial.h"
 #include <stddef.h>
 
+/* ---- SMP/multi-task recursive mutex (weak scheduler symbols) ---- */
+extern int  sched_current(void) __attribute__((weak));
+extern void sched_yield(void) __attribute__((weak));
+
+static volatile int s_afs_lock_owner = 0;
+static int s_afs_lock_depth = 0;
+
+static inline int afs_cur_owner(void) {
+    int t = sched_current ? sched_current() : -1;
+    /* Map task 0..N to distinct non-zero owners (>= 2); pre-sched/no-sched -> 1. */
+    return (t >= 0) ? (t + 2) : 1;
+}
+
+static void afs_mtx_lock(void) {
+    int me = afs_cur_owner();
+    if (__atomic_load_n(&s_afs_lock_owner, __ATOMIC_ACQUIRE) == me) {
+        s_afs_lock_depth++;
+        return;
+    }
+    while (!__sync_bool_compare_and_swap(&s_afs_lock_owner, 0, me)) {
+        if (sched_yield) sched_yield();
+        else __asm__ volatile("pause" ::: "memory");
+    }
+    s_afs_lock_depth = 1;
+}
+
+static void afs_mtx_unlock(void) {
+    if (--s_afs_lock_depth <= 0) {
+        s_afs_lock_depth = 0;
+        __sync_lock_release(&s_afs_lock_owner);
+    }
+}
+
 #define AFS_MAGIC            0x53464121u  /* "!AFS" */
 #define AFS_V6_MAX_FILES     1024u
 #define AFS_HEADER_BASE      36u          /* magic..flags + 64 bit kapasite */
@@ -414,9 +447,14 @@ static int afs_probe_base(uint32_t *out_base, uint32_t *out_ver) {
     return 0;
 }
 
-uint32_t afs_base(void) { return s_base; }
+uint32_t afs_base(void) {
+    afs_mtx_lock();
+    uint32_t r = s_base;
+    afs_mtx_unlock();
+    return r;
+}
 
-uint32_t afs_get_base_lba(void) {
+static uint32_t afs_get_base_lba_locked(void) {
     if (mounted) return s_base;
     uint32_t b = AFS_BASE_LBA;
     if (afs_probe_base(&b, 0)) return b;
@@ -428,35 +466,72 @@ uint32_t afs_get_base_lba(void) {
     return AFS_BASE_LBA;
 }
 
-uint32_t afs_version(void) { return (uint32_t)s_ver; }
+uint32_t afs_get_base_lba(void) {
+    afs_mtx_lock();
+    uint32_t r = afs_get_base_lba_locked();
+    afs_mtx_unlock();
+    return r;
+}
 
-void afs_set_locked(int v) { s_locked = v ? 1 : 0; }
-int  afs_is_locked(void) { return s_locked; }
+uint32_t afs_version(void) {
+    afs_mtx_lock();
+    uint32_t r = (uint32_t)s_ver;
+    afs_mtx_unlock();
+    return r;
+}
 
-int afs_disk_is_encrypted(void) {
+void afs_set_locked(int v) {
+    afs_mtx_lock();
+    s_locked = v ? 1 : 0;
+    afs_mtx_unlock();
+}
+
+int afs_is_locked(void) {
+    afs_mtx_lock();
+    int r = s_locked;
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_disk_is_encrypted_locked(void) {
     uint32_t hdr[128];
     if (storage_read(DISKCRYPT_HDR_LBA, 1, hdr) != 0) return 0;
     return hdr[0] == DISKCRYPT_MAGIC &&
            (hdr[1] == DISKCRYPT_VERSION || hdr[1] == 1u);
 }
 
+int afs_disk_is_encrypted(void) {
+    afs_mtx_lock();
+    int r = afs_disk_is_encrypted_locked();
+    afs_mtx_unlock();
+    return r;
+}
+
 void afs_set_subject(int uid, int gid) {
+    afs_mtx_lock();
     s_uid = (uint32_t)uid;
     s_gid = (uint32_t)gid;
+    afs_mtx_unlock();
 }
 
 void afs_set_current_uid(uint16_t uid, uint16_t gid) {
+    afs_mtx_lock();
     s_uid = (uint32_t)uid;
     s_gid = (uint32_t)gid;
+    afs_mtx_unlock();
 }
 
 void afs_get_subject(int *uid, int *gid) {
+    afs_mtx_lock();
     if (uid) *uid = (int)s_uid;
     if (gid) *gid = (int)s_gid;
+    afs_mtx_unlock();
 }
 
 void afs_set_system_unlock(int unlock) {
+    afs_mtx_lock();
     s_sys_unlock = unlock ? 1 : 0;
+    afs_mtx_unlock();
 }
 
 #define AFS_R 4u
@@ -1031,7 +1106,7 @@ static int afs_commit(void) {
     return rc;
 }
 
-int afs_flush(void) {
+static int afs_flush_locked(void) {
     if (!mounted) return 0;
     if (s_ver == 7) v7_trim_prealloc();
     int rc = 0;
@@ -1042,8 +1117,18 @@ int afs_flush(void) {
     return rc;
 }
 
+int afs_flush(void) {
+    afs_mtx_lock();
+    int r = afs_flush_locked();
+    afs_mtx_unlock();
+    return r;
+}
+
 int afs_sync(void) {
-    return afs_flush();
+    afs_mtx_lock();
+    int r = afs_flush_locked();
+    afs_mtx_unlock();
+    return r;
 }
 
 static void journal_replay(void) {
@@ -1706,7 +1791,7 @@ static void free_ext_rebuild(void) {
     kfree(used);
 }
 
-void afs_free_extent_stats(afs_reclaim_stats_t *out) {
+static void afs_free_extent_stats_locked(afs_reclaim_stats_t *out) {
     if (!out) return;
     if (!mounted) afs_mount();
     if (s_ver == 7) v7_trim_prealloc();
@@ -1720,6 +1805,12 @@ void afs_free_extent_stats(afs_reclaim_stats_t *out) {
     out->data_next = mounted ? meta_data_next() : 0;
     out->data_start = mounted ? afs_data_start() : 0;
     out->capacity = mounted ? (uint32_t)meta_capacity() : 0;
+}
+
+void afs_free_extent_stats(afs_reclaim_stats_t *out) {
+    afs_mtx_lock();
+    afs_free_extent_stats_locked(out);
+    afs_mtx_unlock();
 }
 
 /* ---- FNV-1a Ad/Yol Hash Indeksleri (O(1) arama) ---- */
@@ -2316,7 +2407,7 @@ static int ln_persist_no_commit(void) {
 
 /* ---- Format & Mount ---- */
 
-void afs_format(void) {
+static void afs_format_locked(void) {
     if (afs_ensure_v7_mem() != 0) return;
     free_v7_chunks();
 
@@ -2374,7 +2465,13 @@ void afs_format(void) {
     afs_flush();
 }
 
-void afs_mount(void) {
+void afs_format(void) {
+    afs_mtx_lock();
+    afs_format_locked();
+    afs_mtx_unlock();
+}
+
+static void afs_mount_locked(void) {
     uint32_t first[128];
     if (s_locked) return;
     if (storage_sector_count() == 0) storage_init();
@@ -2516,9 +2613,27 @@ void afs_mount(void) {
                   H.version, H.max_files, H.count, s_free_count, s_reclaimed_secs, H.data_next);
 }
 
-int afs_count(void) { if (!mounted) afs_mount(); return mounted ? (int)meta_count() : 0; }
+void afs_mount(void) {
+    afs_mtx_lock();
+    afs_mount_locked();
+    afs_mtx_unlock();
+}
 
-uint32_t afs_data_next(void) { if (!mounted) afs_mount(); return mounted ? meta_data_next() : 0; }
+int afs_count(void) {
+    afs_mtx_lock();
+    if (!mounted) afs_mount_locked();
+    int r = mounted ? (int)meta_count() : 0;
+    afs_mtx_unlock();
+    return r;
+}
+
+uint32_t afs_data_next(void) {
+    afs_mtx_lock();
+    if (!mounted) afs_mount_locked();
+    uint32_t r = mounted ? meta_data_next() : 0;
+    afs_mtx_unlock();
+    return r;
+}
 
 static int find_idx(const char *name) {
     if (!name || !name[0] || !mounted) return -1;
@@ -2560,7 +2675,7 @@ static int hnd_dec(void *h) {
     return slot;
 }
 
-uint32_t afs_file_extent_count(void *h) {
+static uint32_t afs_file_extent_count_locked(void *h) {
     int i = hnd_dec(h);
     if (i < 0) return 0;
     if (s_ver == 6) return 1u;
@@ -2568,7 +2683,14 @@ uint32_t afs_file_extent_count(void *h) {
     return in ? (uint32_t)in->ext_count : 0;
 }
 
-void *afs_create_handle(const char *name) {
+uint32_t afs_file_extent_count(void *h) {
+    afs_mtx_lock();
+    uint32_t r = afs_file_extent_count_locked(h);
+    afs_mtx_unlock();
+    return r;
+}
+
+static void *afs_create_handle_locked(const char *name) {
     if (!mounted) afs_mount();
     if (!mounted || !name || !name[0]) return 0;
     int nlen = slen(name);
@@ -2644,10 +2766,20 @@ void *afs_create_handle(const char *name) {
     return hnd_enc((int)i);
 }
 
+void *afs_create_handle(const char *name) {
+    afs_mtx_lock();
+    void *r = afs_create_handle_locked(name);
+    afs_mtx_unlock();
+    return r;
+}
+
 void *afs_find_handle(const char *name) {
-    if (!mounted) afs_mount();
+    afs_mtx_lock();
+    if (!mounted) afs_mount_locked();
     int i = find_idx(name);
-    return i < 0 ? 0 : hnd_enc(i);
+    void *r = i < 0 ? 0 : hnd_enc(i);
+    afs_mtx_unlock();
+    return r;
 }
 
 static int afs_rename_impl(const char *from, const char *to, int replace) {
@@ -2862,11 +2994,17 @@ static int afs_rename_impl(const char *from, const char *to, int replace) {
 }
 
 int afs_rename(const char *from, const char *to) {
-    return afs_rename_impl(from, to, 0);
+    afs_mtx_lock();
+    int r = afs_rename_impl(from, to, 0);
+    afs_mtx_unlock();
+    return r;
 }
 
 int afs_rename_replace(const char *old_path, const char *new_path) {
-    return afs_rename_impl(old_path, new_path, 1);
+    afs_mtx_lock();
+    int r = afs_rename_impl(old_path, new_path, 1);
+    afs_mtx_unlock();
+    return r;
 }
 
 static int v6_write_handle_inner(int i, const void *data, uint32_t size) {
@@ -3519,7 +3657,7 @@ static int v7_write_at_inner(int i, const uint8_t *buf, uint32_t len, uint32_t o
     return rc == 0 ? 0 : -1;
 }
 
-int afs_write_at(void *h, const void *buf, uint32_t len, uint32_t off) {
+static int afs_write_at_locked(void *h, const void *buf, uint32_t len, uint32_t off) {
     int i = hnd_dec(h);
     if (i < 0) return -1;
     if (!s_sys_unlock && slot_is_protected((uint32_t)i)) return -1;
@@ -3532,7 +3670,14 @@ int afs_write_at(void *h, const void *buf, uint32_t len, uint32_t off) {
     return v6_write_at_inner(i, (const uint8_t *)buf, len, off);
 }
 
-int afs_truncate_handle(void *h, uint32_t new_size) {
+int afs_write_at(void *h, const void *buf, uint32_t len, uint32_t off) {
+    afs_mtx_lock();
+    int r = afs_write_at_locked(h, buf, len, off);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_truncate_handle_locked(void *h, uint32_t new_size) {
     int i = hnd_dec(h);
     if (i < 0) return -1;
     if (!s_sys_unlock && slot_is_protected((uint32_t)i)) return -1;
@@ -3617,7 +3762,14 @@ int afs_truncate_handle(void *h, uint32_t new_size) {
     return rc == 0 ? 0 : -1;
 }
 
-int afs_write_handle(void *h, const void *data, uint32_t size) {
+int afs_truncate_handle(void *h, uint32_t new_size) {
+    afs_mtx_lock();
+    int r = afs_truncate_handle_locked(h, new_size);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_write_handle_locked(void *h, const void *data, uint32_t size) {
     int i = hnd_dec(h);
     if (i < 0) return -1;
     if (!s_sys_unlock && slot_is_protected((uint32_t)i)) return -1;
@@ -3626,6 +3778,13 @@ int afs_write_handle(void *h, const void *data, uint32_t size) {
     if (!perm_ok(uid, gid, mode, AFS_W)) return -1;
     if (s_ver == 7) return v7_write_handle_inner(i, data, size);
     return v6_write_handle_inner(i, data, size);
+}
+
+int afs_write_handle(void *h, const void *data, uint32_t size) {
+    afs_mtx_lock();
+    int r = afs_write_handle_locked(h, data, size);
+    afs_mtx_unlock();
+    return r;
 }
 
 static uint32_t read_extent_slice(uint32_t ext_lba, uint32_t ext_secs,
@@ -3664,7 +3823,7 @@ static uint32_t read_extent_slice(uint32_t ext_lba, uint32_t ext_secs,
     return done;
 }
 
-uint32_t afs_read_at(void *h, void *buf, uint32_t size, uint32_t off) {
+static uint32_t afs_read_at_locked(void *h, void *buf, uint32_t size, uint32_t off) {
     int i = hnd_dec(h);
     if (i < 0) return 0;
     uint32_t uid, gid, mode;
@@ -3723,11 +3882,21 @@ uint32_t afs_read_at(void *h, void *buf, uint32_t size, uint32_t off) {
     return done;
 }
 
-uint32_t afs_read_handle(void *h, void *buf, uint32_t size) {
-    return afs_read_at(h, buf, size, 0);
+uint32_t afs_read_at(void *h, void *buf, uint32_t size, uint32_t off) {
+    afs_mtx_lock();
+    uint32_t r = afs_read_at_locked(h, buf, size, off);
+    afs_mtx_unlock();
+    return r;
 }
 
-int afs_write_path(const char *path, const void *data, uint32_t size) {
+uint32_t afs_read_handle(void *h, void *buf, uint32_t size) {
+    afs_mtx_lock();
+    uint32_t r = afs_read_at_locked(h, buf, size, 0);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_write_path_locked(const char *path, const void *data, uint32_t size) {
     if (!mounted) afs_mount();
     if (!path || !path[0]) return -1;
     void *h = afs_find_handle(path);
@@ -3736,7 +3905,14 @@ int afs_write_path(const char *path, const void *data, uint32_t size) {
     return afs_write_handle(h, data, size);
 }
 
-int afs_remove(const char *name) {
+int afs_write_path(const char *path, const void *data, uint32_t size) {
+    afs_mtx_lock();
+    int r = afs_write_path_locked(path, data, size);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_remove_locked(const char *name) {
     if (!mounted) afs_mount();
     if (!mounted || !name || !name[0]) return -1;
     if (seq(name, AFS_LONGNAME_FILE)) return -1;
@@ -3791,21 +3967,42 @@ int afs_remove(const char *name) {
     return 0;
 }
 
-const char *afs_name(int idx) {
+int afs_remove(const char *name) {
+    afs_mtx_lock();
+    int r = afs_remove_locked(name);
+    afs_mtx_unlock();
+    return r;
+}
+
+static const char *afs_name_locked(int idx) {
     if (!mounted) afs_mount();
     if (!mounted || idx < 0 || idx >= (int)slot_capacity() || !slot_used((uint32_t)idx)) return 0;
     if (seq(slot_name((uint32_t)idx), AFS_LONGNAME_FILE)) return 0;
     return entry_full_name((uint32_t)idx);
 }
 
-uint32_t afs_size(int idx) {
+const char *afs_name(int idx) {
+    afs_mtx_lock();
+    const char *r = afs_name_locked(idx);
+    afs_mtx_unlock();
+    return r;
+}
+
+static uint32_t afs_size_locked(int idx) {
     if (!mounted) afs_mount();
     if (!mounted || idx < 0 || idx >= (int)slot_capacity() || !slot_used((uint32_t)idx)) return 0;
     if (seq(slot_name((uint32_t)idx), AFS_LONGNAME_FILE)) return 0;
     return slot_size((uint32_t)idx);
 }
 
-int afs_stat(const char *path, asi_stat_t *out) {
+uint32_t afs_size(int idx) {
+    afs_mtx_lock();
+    uint32_t r = afs_size_locked(idx);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_stat_locked(const char *path, asi_stat_t *out) {
     if (!mounted) afs_mount();
     int i = find_idx(path);
     if (i < 0 || !out) return -1;
@@ -3822,7 +4019,14 @@ int afs_stat(const char *path, asi_stat_t *out) {
     return 0;
 }
 
-int afs_stat_handle(void *h, asi_stat_t *out) {
+int afs_stat(const char *path, asi_stat_t *out) {
+    afs_mtx_lock();
+    int r = afs_stat_locked(path, out);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_stat_handle_locked(void *h, asi_stat_t *out) {
     int i = hnd_dec(h);
     if (i < 0 || !out) return -1;
     slot_get_perm((uint32_t)i, &out->uid, &out->gid, &out->mode);
@@ -3838,7 +4042,14 @@ int afs_stat_handle(void *h, asi_stat_t *out) {
     return 0;
 }
 
-int afs_chmod(const char *path, uint32_t mode) {
+int afs_stat_handle(void *h, asi_stat_t *out) {
+    afs_mtx_lock();
+    int r = afs_stat_handle_locked(h, out);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_chmod_locked(const char *path, uint32_t mode) {
     if (!mounted) afs_mount();
     int i = find_idx(path);
     if (i < 0) return -1;
@@ -3855,7 +4066,14 @@ int afs_chmod(const char *path, uint32_t mode) {
     return 0;
 }
 
-int afs_chown(const char *path, int uid, int gid) {
+int afs_chmod(const char *path, uint32_t mode) {
+    afs_mtx_lock();
+    int r = afs_chmod_locked(path, mode);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_chown_locked(const char *path, int uid, int gid) {
     if (!mounted) afs_mount();
     int i = find_idx(path);
     if (i < 0) return -1;
@@ -3871,7 +4089,14 @@ int afs_chown(const char *path, int uid, int gid) {
     return 0;
 }
 
-int afs_set_protected(const char *path, int prot) {
+int afs_chown(const char *path, int uid, int gid) {
+    afs_mtx_lock();
+    int r = afs_chown_locked(path, uid, gid);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_set_protected_locked(const char *path, int prot) {
     if (!mounted) afs_mount();
     if (!mounted || s_ver == 6 || !path || !path[0]) return -1;
     if (!s_sys_unlock && s_uid != 0) return -1;
@@ -3885,7 +4110,14 @@ int afs_set_protected(const char *path, int prot) {
     return afs_commit() == 0 ? 0 : -1;
 }
 
-int afs_is_protected(const char *path) {
+int afs_set_protected(const char *path, int prot) {
+    afs_mtx_lock();
+    int r = afs_set_protected_locked(path, prot);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_is_protected_locked(const char *path) {
     if (!mounted) afs_mount();
     if (!mounted || s_ver == 6 || !path || !path[0]) return 0;
     int i = find_idx(path);
@@ -3893,7 +4125,14 @@ int afs_is_protected(const char *path) {
     return slot_is_protected((uint32_t)i);
 }
 
-int afs_set_symlink_handle(void *h, int is_symlink) {
+int afs_is_protected(const char *path) {
+    afs_mtx_lock();
+    int r = afs_is_protected_locked(path);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_set_symlink_handle_locked(void *h, int is_symlink) {
     if (!mounted) afs_mount();
     int i = hnd_dec(h);
     if (i < 0 || s_ver != 7) return -1;
@@ -3905,7 +4144,14 @@ int afs_set_symlink_handle(void *h, int is_symlink) {
     return afs_commit() == 0 ? 0 : -1;
 }
 
-int afs_perm_selftest(void) {
+int afs_set_symlink_handle(void *h, int is_symlink) {
+    afs_mtx_lock();
+    int r = afs_set_symlink_handle_locked(h, is_symlink);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_perm_selftest_locked(void) {
     if (!mounted) afs_mount();
     afs_set_subject(0, 0);
     afs_remove("afs_perm_test");
@@ -3945,7 +4191,14 @@ int afs_perm_selftest(void) {
     return (owner_ok && other_deny && chown_deny && mk_deny && mk_ok) ? 0 : -4;
 }
 
-int afs_fsck(int fix, int *problems, int *fixed) {
+int afs_perm_selftest(void) {
+    afs_mtx_lock();
+    int r = afs_perm_selftest_locked();
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_fsck_locked(int fix, int *problems, int *fixed) {
     if (!mounted) afs_mount();
     if (!mounted) return -1;
     afs_flush();
@@ -4057,9 +4310,16 @@ int afs_fsck(int fix, int *problems, int *fixed) {
     return prob ? 1 : 0;
 }
 
+int afs_fsck(int fix, int *problems, int *fixed) {
+    afs_mtx_lock();
+    int r = afs_fsck_locked(fix, problems, fixed);
+    afs_mtx_unlock();
+    return r;
+}
+
 /* ---- Free-extent, uzun yol ve yuksek kapasite oz-testleri ---- */
 
-int afs_reclaim_selftest(void) {
+static int afs_reclaim_selftest_locked(void) {
     if (!mounted) afs_mount();
     if (!mounted) return -1;
     afs_flush();
@@ -4160,6 +4420,14 @@ int afs_reclaim_selftest(void) {
     return 0;
 }
 
+int afs_reclaim_selftest(void) {
+    afs_mtx_lock();
+    int r = afs_reclaim_selftest_locked();
+    afs_mtx_unlock();
+    return r;
+}
+
+#ifdef ARCTIAN_AFS_SELFTEST
 static int afs_longpath_selftest(void) {
     if (!mounted) afs_mount();
     if (!mounted) return -1;
@@ -4305,8 +4573,9 @@ static int afs_capacity_selftest(void) {
                   mf, target, meta_data_next());
     return 0;
 }
+#endif /* ARCTIAN_AFS_SELFTEST */
 
-int afs_journal_selftest(void) {
+static int afs_journal_selftest_locked(void) {
     if (!mounted) afs_mount();
     if (!mounted) return -1;
     uint32_t jl = journal_lba();
@@ -4440,12 +4709,26 @@ int afs_journal_selftest(void) {
     return 0;
 }
 
+int afs_journal_selftest(void) {
+    afs_mtx_lock();
+    int r = afs_journal_selftest_locked();
+    afs_mtx_unlock();
+    return r;
+}
+
 /* ---- Klasor (yol tabanli) katman ---- */
 
-int afs_is_dir(const char *name) {
+static int afs_is_dir_locked(const char *name) {
     if (!name) return 0;
     int n = 0; while (name[n]) n++;
     return n > 0 && name[n - 1] == '/';
+}
+
+int afs_is_dir(const char *name) {
+    afs_mtx_lock();
+    int r = afs_is_dir_locked(name);
+    afs_mtx_unlock();
+    return r;
 }
 
 static int pref_match(const char *nm, const char *p, int pl) {
@@ -4496,7 +4779,7 @@ static int path_join(char *dst, int cap, const char *dir, const char *name, int 
     return 0;
 }
 
-int afs_ensure_dir(const char *path) {
+static int afs_ensure_dir_locked(const char *path) {
     if (!path || !path[0]) return -1;
     if (!mounted) afs_mount();
     if (slen(path) >= (int)AFS_PATH_MAX - 1) return -1;
@@ -4514,6 +4797,13 @@ int afs_ensure_dir(const char *path) {
         }
     }
     return 0;
+}
+
+int afs_ensure_dir(const char *path) {
+    afs_mtx_lock();
+    int r = afs_ensure_dir_locked(path);
+    afs_mtx_unlock();
+    return r;
 }
 
 static void migrate_user_ownership(void) {
@@ -4558,7 +4848,7 @@ static void afs_ensure_tree(void) {
     migrate_user_ownership();
 }
 
-void *afs_create_in(const char *path, const char *name, int is_dir) {
+static void *afs_create_in_locked(const char *path, const char *name, int is_dir) {
     if (!mounted) afs_mount();
     char full[AFS_PATH_MAX];
     if (path_join(full, sizeof(full), path, name, is_dir) != 0) return 0;
@@ -4566,7 +4856,14 @@ void *afs_create_in(const char *path, const char *name, int is_dir) {
     return afs_create_handle(full);
 }
 
-void *afs_find_in(const char *path, const char *name) {
+void *afs_create_in(const char *path, const char *name, int is_dir) {
+    afs_mtx_lock();
+    void *r = afs_create_in_locked(path, name, is_dir);
+    afs_mtx_unlock();
+    return r;
+}
+
+static void *afs_find_in_locked(const char *path, const char *name) {
     if (!mounted) afs_mount();
     char full[AFS_PATH_MAX];
     if (path_join(full, sizeof(full), path, name, 0) != 0) return 0;
@@ -4574,13 +4871,27 @@ void *afs_find_in(const char *path, const char *name) {
     return afs_find_handle(full);
 }
 
-uint32_t afs_read_path(const char *path, void *buf, uint32_t size) {
+void *afs_find_in(const char *path, const char *name) {
+    afs_mtx_lock();
+    void *r = afs_find_in_locked(path, name);
+    afs_mtx_unlock();
+    return r;
+}
+
+static uint32_t afs_read_path_locked(const char *path, void *buf, uint32_t size) {
     void *h = afs_find_handle(path);
     if (!h) return 0;
     return afs_read_handle(h, buf, size);
 }
 
-int afs_count_dir(const char *path) {
+uint32_t afs_read_path(const char *path, void *buf, uint32_t size) {
+    afs_mtx_lock();
+    uint32_t r = afs_read_path_locked(path, buf, size);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_count_dir_locked(const char *path) {
     if (!mounted) afs_mount();
     if (!mounted) return 0;
     char p[AFS_PATH_MAX];
@@ -4613,7 +4924,14 @@ int afs_count_dir(const char *path) {
     return c;
 }
 
-int afs_list_dir(const char *path, int idx, char *out, int cap, int *is_dir) {
+int afs_count_dir(const char *path) {
+    afs_mtx_lock();
+    int r = afs_count_dir_locked(path);
+    afs_mtx_unlock();
+    return r;
+}
+
+static int afs_list_dir_locked(const char *path, int idx, char *out, int cap, int *is_dir) {
     if (!mounted) afs_mount();
     if (!mounted) return -1;
     char p[AFS_PATH_MAX];
@@ -4668,6 +4986,13 @@ int afs_list_dir(const char *path, int idx, char *out, int cap, int *is_dir) {
     return -1;
 }
 
+int afs_list_dir(const char *path, int idx, char *out, int cap, int *is_dir) {
+    afs_mtx_lock();
+    int r = afs_list_dir_locked(path, idx, out, cap, is_dir);
+    afs_mtx_unlock();
+    return r;
+}
+
 /* ---- ASI sarmalayicilari ---- */
 static void    *w_root(void) { return 0; }
 static void    *w_create(void *d, const char *n, int isdir) { (void)d; (void)isdir; return afs_create_handle(n); }
@@ -4693,6 +5018,7 @@ static int      w_fsck(int fix, int *problems, int *fixed) { return afs_fsck(fix
 static int      w_rename(const char *from, const char *to) { return afs_rename(from, to); }
 
 asi_fs_t *afs_asi(void) {
+    afs_mtx_lock();
     static asi_fs_t fs;
     fs.root = w_root;
     fs.create = w_create;
@@ -4716,5 +5042,6 @@ asi_fs_t *afs_asi(void) {
     fs.set_subject = w_set_subject;
     fs.fsck = w_fsck;
     fs.rename = w_rename;
+    afs_mtx_unlock();
     return &fs;
 }

@@ -640,6 +640,199 @@ static void detect_icu_data_dir(char *out, size_t out_sz) {
     snprintf(out, out_sz, "%s/78.3", icu_base);
 }
 
+typedef struct {
+    const char *key;
+    const char *val;
+} ff_pref_t;
+
+static const ff_pref_t k_ff_default_prefs[] = {
+    { "webgl.force-enabled", "true" },
+    { "webgl.disabled", "false" },
+    { "gfx.webrender.software", "true" },
+    { "toolkit.legacyUserProfileCustomizations.stylesheets", "true" },
+};
+
+#define FF_NUM_DEFAULT_PREFS (sizeof(k_ff_default_prefs) / sizeof(k_ff_default_prefs[0]))
+#define FF_MAX_PREF_FILE_SZ  (1024u * 1024u)
+
+static void ensure_js_prefs(const char *path, const char *fn_name) {
+    char *existing = NULL;
+    size_t existing_len = 0;
+
+    int rfd = open(path, O_RDONLY);
+    if (rfd >= 0) {
+        struct stat st;
+        if (fstat(rfd, &st) == 0 && st.st_size > 0) {
+            if ((uint64_t)st.st_size > FF_MAX_PREF_FILE_SZ) {
+                close(rfd);
+                return;
+            }
+            existing = (char *)malloc((size_t)st.st_size + 1u);
+            if (!existing) {
+                close(rfd);
+                return;
+            }
+            ssize_t got = pread_full(rfd, existing, (size_t)st.st_size, 0);
+            if (got < 0) {
+                free(existing);
+                close(rfd);
+                return;
+            }
+            existing_len = (size_t)got;
+            existing[existing_len] = '\0';
+        }
+        close(rfd);
+    }
+
+    int missing[FF_NUM_DEFAULT_PREFS];
+    int any_missing = 0;
+    for (size_t i = 0; i < FF_NUM_DEFAULT_PREFS; i++) {
+        char needle[128];
+        snprintf(needle, sizeof(needle), "\"%s\"", k_ff_default_prefs[i].key);
+        if (!existing || strstr(existing, needle) == NULL) {
+            missing[i] = 1;
+            any_missing = 1;
+        } else {
+            missing[i] = 0;
+        }
+    }
+
+    if (!any_missing) {
+        free(existing);
+        return;
+    }
+
+    int wfd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (wfd < 0) {
+        free(existing);
+        return;
+    }
+
+    if (existing_len > 0) {
+        if (write_full(wfd, existing, existing_len) != 0) {
+            close(wfd);
+            free(existing);
+            return;
+        }
+        if (existing[existing_len - 1] != '\n') {
+            (void)write_full(wfd, "\n", 1);
+        }
+    }
+
+    for (size_t i = 0; i < FF_NUM_DEFAULT_PREFS; i++) {
+        if (!missing[i]) continue;
+        char line[256];
+        int n = snprintf(line, sizeof(line), "%s(\"%s\", %s);\n",
+                         fn_name, k_ff_default_prefs[i].key, k_ff_default_prefs[i].val);
+        if (n > 0 && (size_t)n < sizeof(line)) {
+            (void)write_full(wfd, line, (size_t)n);
+        }
+    }
+
+    close(wfd);
+    free(existing);
+}
+
+static void ensure_profile_user_js(const char *profile_dir) {
+    if (!profile_dir || !profile_dir[0]) return;
+    if (ensure_dir(profile_dir, 0755) != 0) return;
+
+    char user_js[512];
+    int n = snprintf(user_js, sizeof(user_js), "%s/user.js", profile_dir);
+    if (n > 0 && (size_t)n < sizeof(user_js)) {
+        ensure_js_prefs(user_js, "user_pref");
+    }
+}
+
+static void ensure_default_profile(const char *mozilla_ff_dir) {
+    char def_prof[512];
+    int n = snprintf(def_prof, sizeof(def_prof), "%s/arctian.default", mozilla_ff_dir);
+    if (n > 0 && (size_t)n < sizeof(def_prof)) {
+        ensure_profile_user_js(def_prof);
+    }
+
+    char ini_path[512];
+    n = snprintf(ini_path, sizeof(ini_path), "%s/profiles.ini", mozilla_ff_dir);
+    if (n <= 0 || (size_t)n >= sizeof(ini_path)) return;
+
+    struct stat st;
+    if (stat(ini_path, &st) == 0) return;
+
+    int fd = open(ini_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+
+    static const char ini_body[] =
+        "[General]\n"
+        "StartWithLastProfile=1\n"
+        "Version=2\n\n"
+        "[Profile0]\n"
+        "Name=default\n"
+        "IsRelative=1\n"
+        "Path=arctian.default\n"
+        "Default=1\n";
+    (void)write_full(fd, ini_body, sizeof(ini_body) - 1);
+    close(fd);
+}
+
+static void ensure_firefox_prefs(int argc, char **argv) {
+    struct stat st;
+    static const char defaults_pref_dir[] = OPT_FIREFOX_DIR "/usr/lib/firefox/defaults/pref";
+    if (stat(defaults_pref_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+        ensure_js_prefs(OPT_FIREFOX_DIR "/usr/lib/firefox/defaults/pref/arctian_webgl.js", "pref");
+    }
+
+    /* Ensure user.js for any explicit --profile / -profile argument */
+    for (int i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+        if (!arg) continue;
+        if ((strcmp(arg, "--profile") == 0 || strcmp(arg, "-profile") == 0) && i + 1 < argc) {
+            ensure_profile_user_js(argv[i + 1]);
+            i++;
+        } else if (strncmp(arg, "--profile=", 10) == 0) {
+            ensure_profile_user_js(arg + 10);
+        } else if (strncmp(arg, "-profile=", 9) == 0) {
+            ensure_profile_user_js(arg + 9);
+        }
+    }
+
+    static const char mozilla_ff_dir[] = FIREFOX_HOME_DIR "/.mozilla/firefox";
+    if (ensure_dir(mozilla_ff_dir, 0755) != 0) return;
+
+    int found_profile = 0;
+    DIR *dir = opendir(mozilla_ff_dir);
+    if (dir) {
+        struct dirent *ent;
+        while ((ent = readdir(dir)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            if (strcmp(ent->d_name, "Crash Reports") == 0 ||
+                strcmp(ent->d_name, "Pending Pings") == 0) {
+                continue;
+            }
+            char sub[512];
+            int n = snprintf(sub, sizeof(sub), "%s/%s", mozilla_ff_dir, ent->d_name);
+            if (n > 0 && (size_t)n < sizeof(sub) &&
+                stat(sub, &st) == 0 && S_ISDIR(st.st_mode)) {
+                ensure_profile_user_js(sub);
+                found_profile = 1;
+            }
+        }
+        closedir(dir);
+    }
+
+    if (!found_profile) {
+        ensure_default_profile(mozilla_ff_dir);
+    }
+}
+
+static int has_flag(int argc, char **argv, const char *flag) {
+    for (int i = 1; i < argc; i++) {
+        if (argv[i] && strcmp(argv[i], flag) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void set_firefox_env(void) {
     char icu_data[512];
     detect_icu_data_dir(icu_data, sizeof(icu_data));
@@ -670,6 +863,7 @@ static void set_firefox_env(void) {
     setenv("GDK_PIXBUF_MODULEDIR",
            OPT_FIREFOX_DIR "/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders", 1);
     setenv("MOZ_DISABLE_WAYLAND_PROXY", "1", 1);
+    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
 }
 
 int main(int argc, char **argv) {
@@ -688,6 +882,12 @@ int main(int argc, char **argv) {
     }
 
     ensure_dir(FIREFOX_HOME_DIR, 0755);
+    ensure_firefox_prefs(argc, argv);
+
+    if (has_flag(argc, argv, "--extract-only")) {
+        return 0;
+    }
+
     set_firefox_env();
     start_wayland_compositor_if_needed();
 

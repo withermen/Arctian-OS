@@ -294,6 +294,8 @@ def build_iso(cfg, stage2, main_kernel, module_payloads, img_bytes=b"", hd_boot=
         ("FETCH.WLF",    "build/wlf/fetch.wlf"),
         ("RAYCAST.WLF",  "build/wlf/raycaster.wlf"),
         ("GL_CUBE.WLF",  "build/wlf/gl_cube.wlf"),
+        ("FIREFOX.WLF",  "build/wlf/firefox.wlf"),
+        ("SOBRERIVE.WLF", "build/wlf/sobrerive.wlf"),
         ("DOOM1.WAD",    "sdk/doom/assets/doom1.wad"),
     ]
     for iso_name, src_path in extra_iso_files:
