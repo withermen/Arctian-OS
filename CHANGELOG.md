@@ -3,6 +3,13 @@
 Sürüm numarasının tek kaynağı [`version.json`](version.json)'dur; Makefile derleme
 anında okuyup `ARCTIAN_VERSION` olarak gömer.
 
+## 1.4.2 — `html2wlf`, Firefox ISO Kurulumu, Gömülü WebView API & AFS SMP Kilidi
+
+- **`html2wlf` Sistemi & `sobrerive.wlf` (`sdk/html_runner/`, `tools/html2wlf.py`):** Tek dosyalık `.html` oyun ve uygulamalarını `ARCHTML1` gövdesiyle RSA-2048 imzalı `.wlf` paketine dönüştüren araç ve Ring-3 başlatıcı eklendi; `SOBRERIVE_Standalone.html` → `sobrerive.wlf` ISO kurulumuna ön yüklü olarak bağlandı.
+- **Firefox ISO Kurulumu & WebGL Desteği (`tools/arctianpack.py`, `install/installer.c`, `sdk/firefox/firefox_launcher.c`):** `FIREFOX.WLF` doğrudan ISO kurulumuna (`C:/apps/firefox.wlf`) eklendi; `--extract-only`, `LIBGL_ALWAYS_SOFTWARE=1`, `webgl.force-enabled`, `gfx.webrender.software` ve `userChrome.css` uygulama penceresi desteği eklendi.
+- **Gömülü WebView API (`sdk/webview/`):** Ring-3 C uygulamalarının kendi içinde izole Firefox/HTML görünümü açabilmesi için `arctian_webview.h` (`libarctian_webview.a`) ve `webview_demo.wlf` eklendi.
+- **AFS SMP Yarış Durumu Düzeltmesi (`lib/afs.c`):** Çok iş parçacıklı Firefox yükü altında `-smp 2` çalışmasında oluşan `#GP` hatasını önlemek için tüm 50 genel `afs_*` API fonksiyonu özyinelemeli atomik kilitle (`afs_mtx_lock` / `afs_mtx_unlock`) korundu.
+
 ## 1.4.1 — Performans, Liquid Glass UI/UX + TrueType, Ses Mikseri, POSIX Sinyaller, DuckStore & OpenGL/EGL Sürümü
 
 **Ağ, TCP & VirtIO-Net Hızlandırma (`kernel_plus/drivers/virtio_net.c`, `kernel_plus/net/`, `kernel_plus/posix/posix_sock.c`, `sdk/userland/fetch/`)**
