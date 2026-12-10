@@ -869,6 +869,11 @@ uint32_t sched_task_ticks(sched_tid_t tid) {
     return t ? (uint32_t)t->ticks : 0u;
 }
 
+const char *sched_task_name(sched_tid_t tid) {
+    sched_task_t *t = task_at(tid);
+    return (t && t->name) ? t->name : "?";
+}
+
 uint32_t sched_total_ticks(void) {
     return (uint32_t)s_total_ticks;
 }

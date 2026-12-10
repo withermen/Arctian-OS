@@ -73,6 +73,7 @@
 #include "posix.h"
 #include "av.h"
 #include "ec.h"
+#include "core_shell.h"
 
 asi_t *g_asi = 0;
 
@@ -1494,11 +1495,20 @@ void kernel_plus_main(void *arg) {
 #endif
     if (gui) bootanim_advance(80);
 
-    /* Desktop'u yukle */
+    /* Desktop'u yukle (istege bagli: yoksa headless Arctian-core kabuguna dus) */
     LOG("[kp] desktop find");
     module_entry_t d;
-    if (module_find_by_name("desktop", &d) != 0)
-        kernel_panic("kernel_plus: desktop modulu yok");
+    if (module_find_by_name("desktop", &d) != 0) {
+        serial_puts("[kp] desktop modulu yok -> headless Arctian-core kabugu baslatiliyor\n");
+        klog_write(KLOG_INFO, "boot", "desktop modulu yok -> headless kabuk");
+        klog_flush();
+        if (gui) {
+            bootanim_set(1000);
+            bootanim_finish(0);
+        }
+        core_headless_shell();
+        for (;;) asm volatile("hlt");
+    }
     LOG("[kp] desktop load");
     {
         int rc = module_load(&d);
@@ -1508,7 +1518,15 @@ void kernel_plus_main(void *arg) {
             LOGN("lba=", d.image_lba);
             LOGN("sz=", d.image_size);
             LOGN("ld=", d.load_addr);
-            kernel_panic("kernel_plus: desktop yuklenemedi");
+            serial_puts("[kp] desktop modulu yok -> headless Arctian-core kabugu baslatiliyor\n");
+            klog_write(KLOG_WARN, "boot", "desktop yuklenemedi -> headless kabuk");
+            klog_flush();
+            if (gui) {
+                bootanim_set(1000);
+                bootanim_finish(0);
+            }
+            core_headless_shell();
+            for (;;) asm volatile("hlt");
         }
     }
     LOG("[kp] desktop ok");

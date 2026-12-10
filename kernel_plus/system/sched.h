@@ -39,6 +39,7 @@ void        sched_tick(void);
 sched_tid_t sched_current(void);
 int         sched_task_count(void);
 uint32_t    sched_task_ticks(sched_tid_t tid);
+const char *sched_task_name(sched_tid_t tid);
 uint32_t    sched_total_ticks(void);
 int         sched_selftest(void);
 

@@ -53,6 +53,17 @@ void serial_puts(const char *s) {
     serial_lock_release(f);
 }
 
+int serial_has_char(void) {
+    return (inb(0x3F8 + 5) & 0x01) ? 1 : 0;
+}
+
+int serial_getchar(void) {
+    while (!serial_has_char()) {
+        __asm__ volatile("pause" ::: "memory");
+    }
+    return (int)inb(0x3F8);
+}
+
 static void sput_uint(unsigned long v, int base, int upper, int width) {
     char buf[32];
     const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";

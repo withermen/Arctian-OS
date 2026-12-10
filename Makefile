@@ -84,12 +84,12 @@ COMMON = -std=gnu11 -m64 -ffreestanding -nostdlib -nostartfiles -nodefaultlibs \
          -mno-red-zone -fno-stack-protector -DNDEBUG -MMD -MP \
          $(VERSION_CFLAGS) $(EXTRA_CFLAGS)
 
-INCLUDES = -Iinclude/arctian -Imain_kernel -Ikernel_plus/drivers -Ikernel_plus/net \
-           -Ikernel_plus/tls -Ikernel_plus/posix \
-           -Ikernel_plus/system -Idesktop \
-           -Idesktop/port -Idesktop/theme \
-           -Iinstall -Ilib -Ithird_party -Ithird_party/lvgl \
-           -Ithird_party/mbedtls/include -DLV_CONF_INCLUDE_SIMPLE
+CORE_INCLUDES = -Iinclude/arctian -Imain_kernel -Ikernel_plus/drivers -Ikernel_plus/net \
+                -Ikernel_plus/tls -Ikernel_plus/posix -Ikernel_plus/system \
+                -Iinstall -Ilib -Ithird_party -Ithird_party/mbedtls/include
+
+DESKTOP_INCLUDES = $(CORE_INCLUDES) -Idesktop -Idesktop/port -Idesktop/theme \
+                   -Ithird_party/lvgl -DLV_CONF_INCLUDE_SIMPLE
 
 
 # Uretilen .d (bagimlilik) dosyalarini dahil et — hic yoksa bos birakir.
@@ -242,23 +242,31 @@ $(BUILD)/boot/stage2.bin: boot/stage2.asm
 
 $(BUILD)/third_party/lvgl/src/draw/sw/%.o: third_party/lvgl/src/draw/sw/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) -O3 $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) -O3 $(DESKTOP_INCLUDES) -c -o $@ $<
+
+$(BUILD)/third_party/lvgl/%.o: third_party/lvgl/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/lib/png.o: lib/png.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) -O3 $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) -O3 $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/lib/svg.o: lib/svg.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) -O3 $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) -O3 $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/wallpaper.o: desktop/wallpaper.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) -O3 $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) -O3 $(DESKTOP_INCLUDES) -c -o $@ $<
+
+$(BUILD)/desktop/%.o: desktop/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(CORE_INCLUDES) -c -o $@ $<
 
 $(BUILD)/%.o: %.asm
 	@mkdir -p $(dir $@)
@@ -302,7 +310,7 @@ $(BUILD)/desktop/assets/font_data.c: $(FONT_TTF) tools/bin2c.py
 
 $(FONT_OBJ): $(BUILD)/desktop/assets/font_data.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/font_arimo.c: $(FONT_ARIMO_TTF) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -310,7 +318,7 @@ $(BUILD)/desktop/assets/font_arimo.c: $(FONT_ARIMO_TTF) tools/bin2c.py
 
 $(FONT_ARIMO_OBJ): $(BUILD)/desktop/assets/font_arimo.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/font_anton.c: $(FONT_ANTON_TTF) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -318,7 +326,7 @@ $(BUILD)/desktop/assets/font_anton.c: $(FONT_ANTON_TTF) tools/bin2c.py
 
 $(FONT_ANTON_OBJ): $(BUILD)/desktop/assets/font_anton.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/font_abril.c: $(FONT_ABRIL_TTF) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -326,7 +334,7 @@ $(BUILD)/desktop/assets/font_abril.c: $(FONT_ABRIL_TTF) tools/bin2c.py
 
 $(FONT_ABRIL_OBJ): $(BUILD)/desktop/assets/font_abril.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/font_serif.c: $(FONT_SERIF_TTF) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -334,7 +342,7 @@ $(BUILD)/desktop/assets/font_serif.c: $(FONT_SERIF_TTF) tools/bin2c.py
 
 $(FONT_SERIF_OBJ): $(BUILD)/desktop/assets/font_serif.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/font_plex.c: $(FONT_PLEX_TTF) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -342,7 +350,7 @@ $(BUILD)/desktop/assets/font_plex.c: $(FONT_PLEX_TTF) tools/bin2c.py
 
 $(FONT_PLEX_OBJ): $(BUILD)/desktop/assets/font_plex.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/font_plex_sb.c: $(FONT_PLEX_SB_TTF) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -350,7 +358,7 @@ $(BUILD)/desktop/assets/font_plex_sb.c: $(FONT_PLEX_SB_TTF) tools/bin2c.py
 
 $(FONT_PLEX_SB_OBJ): $(BUILD)/desktop/assets/font_plex_sb.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 # Manrope (giris ekranlari)
 $(BUILD)/desktop/assets/font_manrope_thin.c: $(FONT_MANROPE_THIN_TTF) tools/bin2c.py
@@ -359,7 +367,7 @@ $(BUILD)/desktop/assets/font_manrope_thin.c: $(FONT_MANROPE_THIN_TTF) tools/bin2
 
 $(FONT_MANROPE_THIN_OBJ): $(BUILD)/desktop/assets/font_manrope_thin.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/font_manrope_sb.c: $(FONT_MANROPE_SB_TTF) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -367,7 +375,7 @@ $(BUILD)/desktop/assets/font_manrope_sb.c: $(FONT_MANROPE_SB_TTF) tools/bin2c.py
 
 $(FONT_MANROPE_SB_OBJ): $(BUILD)/desktop/assets/font_manrope_sb.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/font_manrope_bold.c: $(FONT_MANROPE_BOLD_TTF) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -375,7 +383,7 @@ $(BUILD)/desktop/assets/font_manrope_bold.c: $(FONT_MANROPE_BOLD_TTF) tools/bin2
 
 $(FONT_MANROPE_BOLD_OBJ): $(BUILD)/desktop/assets/font_manrope_bold.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/wallpaper_data.c: $(WALL_PNG) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -383,7 +391,7 @@ $(BUILD)/desktop/assets/wallpaper_data.c: $(WALL_PNG) tools/bin2c.py
 
 $(WALL_OBJ): $(BUILD)/desktop/assets/wallpaper_data.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(BUILD)/desktop/assets/logo_data.c: $(LOGO_PNG) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -391,7 +399,7 @@ $(BUILD)/desktop/assets/logo_data.c: $(LOGO_PNG) tools/bin2c.py
 
 $(LOGO_OBJ): $(BUILD)/desktop/assets/logo_data.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(APPS_REG_C): $(wildcard desktop/apps/*/app.json) $(wildcard desktop/apps/*/icon.*) tools/gen_apps.py
 	@mkdir -p $(dir $@)
@@ -399,12 +407,12 @@ $(APPS_REG_C): $(wildcard desktop/apps/*/app.json) $(wildcard desktop/apps/*/ico
 
 $(APPS_REG_OBJ): $(APPS_REG_C)
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 # C ile yazilmis uygulama
 $(BUILD)/apps/%.o: desktop/apps/%/main.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -Dapp_entry=app_$*_entry -c -o $@ $<
+	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -Dapp_entry=app_$*_entry -c -o $@ $<
 
 # Zig ile yazilmis uygulama (freestanding x86_64). app_entry sembolu
 # objcopy ile app_<isim>_entry olarak yeniden adlandirilir; boylece C
@@ -489,7 +497,7 @@ $(AP_TRAMP_BIN): kernel_plus/system/ap_trampoline.asm
 
 $(BUILD)/kernel_plus/system/apboot.o: $(AP_TRAMP_BIN) kernel_plus/system/apboot.c
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(INCLUDES) -c -o $@ kernel_plus/system/apboot.c
+	$(CC) $(COMMON) $(CORE_INCLUDES) -c -o $@ kernel_plus/system/apboot.c
 
 # --- test hedefleri -------------------------------------------------------
 # Her hat kendi betigini yazar; Makefile yalnizca cagirir. Boylece test
