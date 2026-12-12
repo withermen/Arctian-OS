@@ -1,0 +1,80 @@
+# Arctian kaynak deposu — derleme ve araclik ciktilari izlenmez
+
+# Derleme ve statik arsiv/paket ciktilari
+build/
+*.o
+*.a
+*.elf
+*.bin
+*.img
+*.iso
+*.part
+*.wlf
+.zig-cache/
+
+# Arac onbellegi
+__pycache__/
+*.pyc
+
+# Uretilen dagitim/magaza dosyalari (tools/sdk_dist.py ile uretilir)
+store/public/
+
+# Gecici, yedek ve gunluk dosyalari
+*.log
+*.bak
+*.orig
+*.rej
+*.tmp
+*~
+
+# Ekran goruntusu ve test ciktilari
+*.ppm
+shots/
+emu-data/
+
+# Yerel tasarim referansi — hicbir zaman depoya girmez
+tasarim.md
+*.tasarim.md
+of.tasarim.md
+giris.md
+
+# Duzenleyici / ajan / isletim sistemi
+.vscode/
+.idea/
+.DS_Store
+.orch/
+.freebuff/
+.qwen/
+Thumbs.db
+desktop.ini
+
+# SDK / ofis / ornek paket ciktilari (*.a ve *.wlf derleme urunudur)
+sdk/office/*/*.wlf
+sdk/examples/*/*.wlf
+
+# Gizli imzalama anahtarlari depoya girmez; tools/ derleme ve CI betikleri izlenir
+tools/keys/
+tools/keys/*.txt
+*.pem
+*.key
+*.pfx
+.env
+.id_rsa
+
+# Ucuncu taraf vendor kalintilari
+third_party/doomgeneric/.gitignore
+third_party/doomgeneric/screenshots/
+
+# browser_gemini: kisisel calisma klasoru (tarayici gelistirme).
+# Depoya GIRMEZ; yalnizca yerelde kalir.
+browser_gemini/
+
+# Beyin (AvenoxBeyin) / OpenCode yerel kurulum kalintilari.
+# Yalnizca proje kokunde olusurlar; dar kapsam icin bastan "/" ile sabitlendi.
+# Genel gelistirici konfigleri (.agents/, .claude/, .codex/ vb.) kapsam disidir.
+/📋 Templates/
+/🔮 850-Companion/
+/.beyin-note-write/
+/.opencode/node_modules/
+/.opencode/package.json
+/.opencode/package-lock.json
