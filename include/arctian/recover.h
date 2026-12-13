@@ -17,6 +17,11 @@
 #include <stdint.h>
 
 typedef struct {
+#ifdef __aarch64__
+    uint64_t x19, x20, x21, x22, x23, x24, x25, x26, x27, x28;
+    uint64_t fp, lr, sp;
+    uint64_t d[8];
+#else
     uint64_t rbx;
     uint64_t rbp;
     uint64_t r12;
@@ -26,6 +31,7 @@ typedef struct {
     uint64_t rsp;        /* setjmp sonrasi yigin isaretcisi */
     uint64_t rip;        /* setjmp donus adresi */
     uint64_t rflags;
+#endif
     volatile uint32_t active;      /* 1 = kurtarma etkin */
     volatile uint32_t deadline_ms; /* mutlak zaman asimi (ms) */
     volatile int      code;        /* longjmp kodu (1 istisna, 2 zaman asimi) */

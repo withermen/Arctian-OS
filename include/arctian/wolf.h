@@ -60,6 +60,15 @@ extern "C" {
 #define WOLF_PERM_EXEC  0x0004u
 #define WOLF_PERM_ALL   0xFFFFu
 
+/* ---- Hedef mimari (derleme zamani ELF64 makine korumasi) ---- */
+#if defined(__aarch64__)
+#define ARCTIAN_ARCH_NAME    "aarch64"
+#define ARCTIAN_ELF_MACHINE  183u   /* EM_AARCH64 */
+#else
+#define ARCTIAN_ARCH_NAME    "x86_64"
+#define ARCTIAN_ELF_MACHINE  62u    /* EM_X86_64 */
+#endif
+
 /* Widget kimligi: 0 = gecersiz. */
 typedef int wolf_id;
 

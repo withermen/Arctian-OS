@@ -1,0 +1,255 @@
+#include "arch.h"
+
+extern uint8_t __kernel_start[];
+extern uint8_t __bss_start[];
+extern uint8_t __bss_end[];
+extern uint8_t __kernel_end[];
+extern uint8_t __heap_start[];
+extern uint8_t __heap_end[];
+
+static uint64_t g_dtb_ptr = 0;
+
+void arm64_exception_handler(uint64_t esr, uint64_t elr, uint64_t far, uint64_t vec_id) {
+    uart_printf("\n[EXC] vec=%lu ESR_EL1=0x%016lx ELR_EL1=0x%016lx FAR_EL1=0x%016lx\n",
+                vec_id, esr, elr, far);
+    while (1) {
+        wfe();
+    }
+}
+
+static void rpi4_reboot(void) {
+    rpi4_printf("[rpi4] Triggering BCM2711 PM watchdog reset...\n");
+    msleep(50);
+    /* PM_PASSWORD (0x5A000000) | timeout ticks */
+    mmio_write32(BCM2711_PM_WDOG, 0x5A00000AU);
+    uint32_t rstc = mmio_read32(BCM2711_PM_RSTC);
+    rstc = (rstc & ~0x00000030U) | 0x5A000020U; /* FULL RESET */
+    mmio_write32(BCM2711_PM_RSTC, rstc);
+    while (1) {
+        wfe();
+    }
+}
+
+static void print_mac(uint32_t mac0, uint32_t mac1) {
+    rpi4_printf("%02x:%02x:%02x:%02x:%02x:%02x",
+                (mac0 >> 24) & 0xFFU, (mac0 >> 16) & 0xFFU,
+                (mac0 >> 8)  & 0xFFU,  mac0        & 0xFFU,
+                (mac1 >> 8)  & 0xFFU,  mac1        & 0xFFU);
+}
+
+static void cmd_info(void) {
+    uint64_t midr = 0, mpidr = 0, cur_el = 0;
+    __asm__ volatile("mrs %0, midr_el1" : "=r"(midr));
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
+    __asm__ volatile("mrs %0, CurrentEL" : "=r"(cur_el));
+
+    const rpi4_hdmi_info_t *hi = hdmi_get_info();
+    rpi4_printf("Arctian OS 1.5.0 (Raspberry Pi 4 / BCM2711 AArch64)\n");
+    rpi4_printf("  CurrentEL : EL%lu  MIDR=0x%08lx  MPIDR=0x%08lx\n",
+                (cur_el >> 2) & 3ULL, midr & 0xFFFFFFFFULL, mpidr & 0xFFFFFFFFULL);
+    rpi4_printf("  Board Rev : 0x%08x  DTB=0x%016lx\n", hi->board_rev, g_dtb_ptr);
+    rpi4_printf("  Timer     : %lu Hz  Uptime=%lu ms\n",
+                timer_freq(), timer_uptime_ms());
+    rpi4_printf("  GIC-400   : IIDR=0x%08x  TYPER=0x%08x (%u IRQs)\n",
+                gic_get_iidr(), gic_get_typer(), gic_get_num_irqs());
+}
+
+static void cmd_hdmi(void) {
+    const rpi4_hdmi_info_t *hi = hdmi_get_info();
+    rpi4_printf("[hdmi] ready=%d  %ux%u  bpp=%u  pitch=%u\n",
+                hi->ready, hi->width, hi->height, hi->depth, hi->pitch);
+    rpi4_printf("[hdmi] fb_phys=0x%08lx  fb_size=%u bytes\n",
+                hi->fb_phys, hi->fb_size);
+    rpi4_printf("[hdmi] EDID ok=%u hdr=%u mfr=%s\n",
+                hi->edid_ok, hi->edid_valid_hdr, hi->edid_mfr);
+}
+
+static void cmd_net(void) {
+    const rpi4_hw_info_t *hw = hw_probe_get_info();
+    if (genet_rpi4_present()) {
+        uint8_t mac[6];
+        genet_rpi4_get_mac(mac);
+        rpi4_printf("[net] GENET v5 @ 0x%08lx: link=%s MAC=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                    BCM2711_GENET_BASE,
+                    genet_rpi4_link_up() ? "UP" : "DOWN",
+                    mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    } else if (hw->genet_ok) {
+        rpi4_printf("[net] GENET v5 @ 0x%08lx: SYS_REV=0x%08x  MAC=",
+                    BCM2711_GENET_BASE, hw->genet_rev);
+        print_mac(hw->genet_mac_hi, hw->genet_mac_lo);
+        rpi4_printf("\n");
+    } else {
+        rpi4_printf("[net] GENET v5 @ 0x%08lx: unmapped/offline (QEMU)\n",
+                    BCM2711_GENET_BASE);
+    }
+
+    brcm_wifi_status_t wst;
+    if (brcm_wifi_status(&wst) == 0 && wst.hw_present) {
+        rpi4_printf("[net] SDIO BCM%04x rev%u @ 0x%08lx: fw=%s state=%d ch=%u (%u MHz)\n",
+                    wst.chip_id, wst.chip_rev, BCM2711_SDIO_BASE,
+                    wst.fw_loaded ? "loaded" : "pending",
+                    wst.state, wst.channel, wst.freq_mhz);
+    } else if (hw->sdio_ok) {
+        rpi4_printf("[net] SDIO (BCM43455 Wi-Fi) @ 0x%08lx: VER=0x%08x  PRESENT=0x%08x  CAPS=0x%08x\n",
+                    BCM2711_SDIO_BASE, hw->sdio_ver, hw->sdio_present, hw->sdio_caps0);
+    } else {
+        rpi4_printf("[net] SDIO (BCM43455 Wi-Fi) @ 0x%08lx: unmapped/offline\n",
+                    BCM2711_SDIO_BASE);
+    }
+}
+
+static void cmd_usb(void) {
+    const rpi4_hw_info_t *hw = hw_probe_get_info();
+    if (hw->pcie_ok) {
+        uint32_t vid = hw->pcie_id & 0xFFFFU;
+        uint32_t did = (hw->pcie_id >> 16) & 0xFFFFU;
+        rpi4_printf("[usb] PCIe RC (VL805 xHCI) @ 0x%08lx: VID=0x%04x DID=0x%04x REV=0x%08x STATUS=0x%08x\n",
+                    BCM2711_PCIE_RC_BASE, vid, did, hw->pcie_rev, hw->pcie_status);
+    } else {
+        rpi4_printf("[usb] PCIe RC (VL805 xHCI) @ 0x%08lx: unmapped/offline (QEMU)\n",
+                    BCM2711_PCIE_RC_BASE);
+    }
+    if (hw->emmc2_ok) {
+        rpi4_printf("[emmc2] SDHCI @ 0x%08lx: VER=0x%08x  PRESENT=0x%08x  CAPS=0x%08x\n",
+                    BCM2711_EMMC2_BASE, hw->emmc2_ver, hw->emmc2_present, hw->emmc2_caps0);
+    } else {
+        rpi4_printf("[emmc2] SDHCI @ 0x%08lx: unmapped/offline\n",
+                    BCM2711_EMMC2_BASE);
+    }
+}
+
+static void cmd_mem(void) {
+    const rpi4_hdmi_info_t *hi = hdmi_get_info();
+    rpi4_printf("[mem] ARM Memory : base=0x%08x  size=0x%08x (%u MB)\n",
+                hi->arm_mem_base, hi->arm_mem_size, hi->arm_mem_size / (1024U * 1024U));
+    rpi4_printf("[mem] Kernel     : %p .. %p (BSS %p .. %p)\n",
+                (void *)__kernel_start, (void *)__kernel_end,
+                (void *)__bss_start, (void *)__bss_end);
+    if (hi->ready) {
+        rpi4_printf("[mem] Framebuffer: 0x%08lx .. 0x%08lx (%u KB)\n",
+                    hi->fb_phys, hi->fb_phys + hi->fb_size, hi->fb_size / 1024U);
+    }
+}
+
+static void cmd_help(void) {
+    rpi4_printf("Commands: help, info, hdmi, net, usb, mem, reboot\n");
+}
+
+static void run_shell(void) {
+    char line[128];
+    size_t len = 0;
+
+    rpi4_printf("\narctian-rpi4> ");
+    while (1) {
+        char c = uart_getc();
+        if (c == '\r' || c == '\n') {
+            rpi4_printf("\n");
+            line[len] = '\0';
+
+            if (len > 0) {
+                if (kstrcmp(line, "help") == 0) {
+                    cmd_help();
+                } else if (kstrcmp(line, "info") == 0) {
+                    cmd_info();
+                } else if (kstrcmp(line, "hdmi") == 0) {
+                    cmd_hdmi();
+                } else if (kstrcmp(line, "net") == 0) {
+                    cmd_net();
+                } else if (kstrcmp(line, "usb") == 0) {
+                    cmd_usb();
+                } else if (kstrcmp(line, "mem") == 0) {
+                    cmd_mem();
+                } else if (kstrcmp(line, "reboot") == 0) {
+                    rpi4_reboot();
+                } else {
+                    rpi4_printf("Unknown command: '%s' (type 'help')\n", line);
+                }
+            }
+            len = 0;
+            rpi4_printf("arctian-rpi4> ");
+        } else if (c == '\b' || c == 0x7F) {
+            if (len > 0) {
+                len--;
+                uart_puts("\b \b");
+                hdmi_putc('\b');
+            }
+        } else if (c >= 0x20 && c <= 0x7E) {
+            if (len + 1 < sizeof(line)) {
+                line[len++] = c;
+                uart_putc(c);
+                hdmi_putc(c);
+            }
+        }
+    }
+}
+
+void arm64_kmain(uint64_t dtb_ptr) {
+    g_dtb_ptr = dtb_ptr;
+
+    uart_init();
+    mmu_init();
+    uart_printf("\n[rpi4] Arctian OS 1.5.0 (BCM2711 AArch64) booting...\n");
+    uart_printf("[rpi4] DTB pointer: 0x%016lx\n", dtb_ptr);
+    uart_printf("[mmu] 1:1 identity MMU enabled (RAM WB + FB NC + MMIO Device)\n");
+
+    int hdmi_ok = hdmi_init();
+    const rpi4_hdmi_info_t *hi = hdmi_get_info();
+    if (hdmi_ok) {
+        hdmi_printf("[rpi4] Arctian OS 1.5.0 (BCM2711 AArch64) booting...\n");
+        hdmi_printf("[rpi4] DTB pointer: 0x%016lx\n", dtb_ptr);
+        rpi4_printf("[hdmi] %ux%u %ubpp pitch=%u fb_phys=0x%08lx edid=%s\n",
+                    hi->width, hi->height, hi->depth, hi->pitch,
+                    hi->fb_phys, hi->edid_valid_hdr ? hi->edid_mfr : "none");
+    } else {
+        uart_printf("[hdmi] Mailbox framebuffer init failed (headless mode)\n");
+    }
+
+    timer_init();
+    rpi4_printf("[timer] ARM Generic Timer @ %lu Hz\n", timer_freq());
+
+    gic_init();
+    rpi4_printf("[gic] GIC-400 initialized (IIDR=0x%08x, %u IRQs)\n",
+                gic_get_iidr(), gic_get_num_irqs());
+
+    hw_probe_all();
+    const rpi4_hw_info_t *hw = hw_probe_get_info();
+    rpi4_printf("[probe] GENET=%s(0x%08x) PCIe=%s(0x%08x) EMMC2=%s(0x%08x) SDIO=%s(0x%08x)\n",
+                hw->genet_ok ? "ok" : "n/a", hw->genet_rev,
+                hw->pcie_ok  ? "ok" : "n/a", hw->pcie_id,
+                hw->emmc2_ok ? "ok" : "n/a", hw->emmc2_ver,
+                hw->sdio_ok  ? "ok" : "n/a", hw->sdio_ver);
+
+    xhci_rpi4_init();
+    genet_rpi4_init();
+    brcm_wifi_init();
+
+    cmd_info();
+    cmd_mem();
+
+    {
+        uintptr_t h_start = (uintptr_t)__heap_start;
+        uintptr_t h_end   = (uintptr_t)__heap_end;
+        if (hi->arm_mem_size > 0U) {
+            uintptr_t mem_top = (uintptr_t)hi->arm_mem_base + (uintptr_t)hi->arm_mem_size;
+            if (mem_top < h_end) h_end = mem_top;
+        }
+        if (hi->fb_phys > h_start && (uintptr_t)hi->fb_phys < h_end) {
+            h_end = (uintptr_t)hi->fb_phys;
+        }
+        heap_init(h_start, h_end);
+    }
+
+    el0_posix_selftest();
+
+    if (hdmi_ok && hi->ready && hi->fb_phys != 0ULL) {
+        void *asi = asi_arm64_init();
+        uart_printf("[desktop] Launching Arctian OS LVGL Liquid Glass Desktop...\n");
+        desktop_main(asi);
+        uart_printf("[desktop] desktop_main returned unexpectedly; falling back to shell\n");
+    } else {
+        uart_printf("[desktop] No HDMI framebuffer; starting serial shell\n");
+    }
+
+    cmd_help();
+    run_shell();
+}

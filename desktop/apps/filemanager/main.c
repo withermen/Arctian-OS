@@ -239,7 +239,7 @@ static uint32_t type_color(const char *name) {
     const char *e = ext_of(name);
     if (ci_eq(e, "png") || ci_eq(e, "jpg") || ci_eq(e, "jpeg") || ci_eq(e, "gif") || ci_eq(e, "bmp"))
         return 0x7DD3FC;
-    if (ci_eq(e, "wlf") || ci_eq(e, "dpk") || ci_eq(e, "zip") || ci_eq(e, "iso"))
+    if (ci_eq(e, "wlf") || ci_eq(e, "zip") || ci_eq(e, "iso"))
         return 0xE8B880;
     if (ci_eq(e, "py") || ci_eq(e, "sh") || ci_eq(e, "c") || ci_eq(e, "h"))
         return 0x8FD9A8;

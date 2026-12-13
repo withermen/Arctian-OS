@@ -267,18 +267,24 @@ def validate(data: bytes) -> dict:
     if payload_off < icon_off + icon_len:
         raise WlfError("ikon ile payload çakışıyor")
 
+    e_machine = 0
     if flags & WLF_FLAG_RING3_ELF:
         if payload_len < 64:
             raise WlfError("ELF64 payload çok küçük")
         if body[payload_off:payload_off + 4] != b"\x7fELF" or body[payload_off + 4] != 2:
             raise WlfError("payload geçerli Ring-3 ELF64 değil")
+        e_machine = struct.unpack_from("<H", body, payload_off + 18)[0]
+        arch = {62: "x86_64", 183: "aarch64"}.get(e_machine, "unknown(%d)" % e_machine)
     elif kind == WLF_KIND_NATIVE:
+        arch = "x86_64"
         if load_addr < WLF_BASE:
             raise WlfError("yükleme adresi geçersiz")
         if load_addr + image_size + bss_size > WLF_BASE + WLF_MAX:
             raise WlfError("yerleşim bellek aralığını aşıyor")
         if entry_off >= image_size:
             raise WlfError("giriş noktası kod dışında")
+    else:
+        arch = "any"
 
     # Butunluk: ikon + payload uzerinde checksum.
     got = wlf_checksum(body[icon_off:icon_off + icon_len] +
@@ -296,6 +302,8 @@ def validate(data: bytes) -> dict:
         "kind": kind,
         "role": role,
         "flags": flags,
+        "arch": arch,
+        "e_machine": e_machine,
         "win_w": win_w,
         "win_h": win_h,
         "icon": body[icon_off:icon_off + icon_len],
@@ -361,6 +369,9 @@ def pack_ring3_elf(meta: dict, elf_bytes: bytes, icon: bytes = b"",
     """Ring-3 ELF64 ikilisini self-contained .wlf konteynerine paketler."""
     if len(elf_bytes) < 64 or elf_bytes[:4] != b"\x7fELF" or elf_bytes[4] != 2:
         raise WlfError("girdi geçerli ELF64 değil")
+    e_machine = struct.unpack_from("<H", elf_bytes, 18)[0]
+    if e_machine not in (62, 183):
+        raise WlfError("desteklenmeyen ELF64 mimarisi (e_machine=%d)" % e_machine)
     name = str(meta.get("name") or "").strip()
     if not _name_ok(name, WLF_NAME_LEN):
         raise WlfError("geçersiz uygulama adı: %r" % name)
@@ -469,6 +480,8 @@ def app_to_feed(a: dict) -> str:
         "size=" + str(int(a.get("size", 0))),
         "package=/packages/" + a["file"],
     ]
+    if a.get("arch"):
+        lines.append("arch=" + enc(a["arch"]))
     if a.get("permissions"):
         lines.append("permissions=" + enc(a["permissions"]))
     svg = a.get("icon_svg")
@@ -529,16 +542,17 @@ def publish(packages_dir: str, data: bytes, key=None) -> dict:
 
 
 if __name__ == "__main__":
-    # Basit denetim: python3 wlflib.py <dosya.wlf>
+    # Basit denetim: python3 wlflib.py [inspect] <dosya.wlf>
     if len(sys.argv) < 2:
-        print("kullanim: wlflib.py <dosya.wlf>")
+        print("kullanim: wlflib.py [inspect] <dosya.wlf>")
         raise SystemExit(2)
-    with open(sys.argv[1], "rb") as f:
+    path = sys.argv[2] if (len(sys.argv) >= 3 and sys.argv[1] == "inspect") else sys.argv[1]
+    with open(path, "rb") as f:
         blob = f.read()
     info = validate(blob)
     tur = ("ring3-elf64" if (info["flags"] & WLF_FLAG_RING3_ELF)
            else ("native" if info["kind"] == 0 else "bytecode"))
-    print("OK  id=%s title=%s ver=%s tur=%s flags=0x%04x ikon=%d bayt payload=%d" % (
-        info["id"], info["title"], info["version"], tur,
+    print("OK  id=%s title=%s ver=%s tur=%s arch=%s flags=0x%04x ikon=%d bayt payload=%d" % (
+        info["id"], info["title"], info["version"], tur, info["arch"],
         info["flags"], len(info["icon"]), info["payload_len"]))
     print("imza gecerli: %s" % verify_pkg(blob))

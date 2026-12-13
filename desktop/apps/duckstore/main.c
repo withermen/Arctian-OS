@@ -60,9 +60,13 @@ typedef struct {
     char size[16];
     char desc[DS_DESC_MAX];
     char pkg[DS_PKG_MAX];
+    char pkg_arm64[DS_PKG_MAX];
+    char pkg_x64[DS_PKG_MAX];
+    char arch[16];
     char icon[DS_ICON_MAX];
     char perm[64];
     int  is_system;
+    uint8_t from_feed;
 } ds_app_t;
 
 typedef enum {
@@ -224,6 +228,74 @@ static int key_is(const char *k, int klen, const char *want) {
         if (dlow(k[i]) != want[i]) return 0;
     }
     return i == klen;
+}
+
+#if defined(__aarch64__)
+static int ds_ends_ci(const char *s, const char *sfx) {
+    int sl = dlen(s), xl = dlen(sfx);
+    if (sl < xl) return 0;
+    return deq_ci(s + (sl - xl), sfx);
+}
+#endif
+
+static int ds_arch_ok(const char *arch) {
+    if (!arch || !arch[0]) return 1;
+    if (deq_ci(arch, "any")) return 1;
+    if (deq_ci(arch, ARCTIAN_ARCH_NAME)) return 1;
+#if defined(__aarch64__)
+    if (deq_ci(arch, "arm64")) return 1;
+#else
+    if (deq_ci(arch, "amd64")) return 1;
+#endif
+    return 0;
+}
+
+static void ds_pick_pkg(const ds_app_t *a, char *out, int cap) {
+    if (!a || !out || cap <= 0) return;
+    out[0] = 0;
+#if defined(__aarch64__)
+    if (a->pkg_arm64[0]) {
+        dcpy(out, cap, a->pkg_arm64);
+        return;
+    }
+    if (a->pkg[0]) {
+        if (deq_ci(a->arch, "any") ||
+            ds_ends_ci(a->pkg, "-aarch64.wlf") ||
+            ds_ends_ci(a->pkg, "-arm64.wlf")) {
+            dcpy(out, cap, a->pkg);
+            return;
+        }
+        if (ds_ends_ci(a->pkg, ".wlf")) {
+            int n = dlen(a->pkg) - 4;
+            if (n >= cap) n = cap - 1;
+            for (int i = 0; i < n; i++) out[i] = a->pkg[i];
+            out[n] = 0;
+            dcat(out, cap, "-aarch64.wlf");
+            return;
+        }
+        dcpy(out, cap, a->pkg);
+        return;
+    }
+    if (a->id[0]) {
+        dcpy(out, cap, "/");
+        dcat(out, cap, a->id);
+        dcat(out, cap, "-aarch64.wlf");
+    }
+#else
+    if (a->pkg_x64[0]) {
+        dcpy(out, cap, a->pkg_x64);
+        return;
+    }
+    if (a->pkg[0]) {
+        dcpy(out, cap, a->pkg);
+        return;
+    }
+    if (a->id[0]) {
+        dcpy(out, cap, "/");
+        dcat(out, cap, a->id);
+        dcat(out, cap, ".wlf");
+    }
+#endif
 }
 
 /* ---------------- Renk / ikon ---------------- */
@@ -406,7 +478,12 @@ static const char *ds_http_get(const char *url, uint32_t *len_out) {
 static void ds_make_url(char *out, int cap, const char *path) {
     if (!path || !path[0]) { out[0] = 0; return; }
     if (dstarts(path, "http://") || dstarts(path, "https://")) dcpy(out, cap, path);
-    else { dcpy(out, cap, g_base_url); dcat(out, cap, path); }
+    else {
+        dcpy(out, cap, g_base_url);
+        int bl = dlen(out);
+        if (path[0] != '/' && bl > 0 && out[bl - 1] != '/') dcat(out, cap, "/");
+        dcat(out, cap, path);
+    }
 }
 
 static void ds_app_wlf_path(const char *id, char *out, int cap) {
@@ -513,6 +590,8 @@ typedef struct {
     const char *perm;
     const char *icon;
     int         is_system;
+    const char *arch;
+    const char *pkg_arm64;
 } ds_builtin_t;
 
 static const ds_builtin_t g_builtin_apps[] = {
@@ -522,7 +601,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/firefox.wlf",
         "net,fs",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#FF7139\" stroke-width=\"1.8\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18\"/></svg>",
-        0
+        0, 0, 0
     },
     {
         "doom", "DOOM", "Oyunlar", "1.10", "id Software / Arctian", "513 KB",
@@ -530,7 +609,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/doom.wlf",
         "fs",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#EF4444\" stroke-width=\"1.8\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 3v4M12 17v4M3 12h4M17 12h4\"/><circle cx=\"12\" cy=\"12\" r=\"2.5\"/></svg>",
-        0
+        0, 0, 0
     },
     {
         "raycaster", "3D Raycaster", "Oyunlar", "1.0", "Arctian", "86 KB",
@@ -538,7 +617,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/raycaster.wlf",
         "fs",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#A855F7\" stroke-width=\"1.8\"><path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z\"/><path d=\"M12 12l8-4.5M12 12v9M12 12L4 7.5\"/></svg>",
-        0
+        0, 0, 0
     },
     {
         "medya", "Medya Oynatıcı", "Medya", "1.0", "Arctian", "207 KB",
@@ -546,7 +625,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/medya.wlf",
         "fs",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#EC4899\" stroke-width=\"1.8\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M10 8l6 4-6 4V8z\"/></svg>",
-        1
+        1, 0, 0
     },
     {
         "safak", "Şafak", "Ofis", "0.8.4", "Arctian", "39 KB",
@@ -554,7 +633,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/safak.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#93C5FD\" stroke-width=\"1.8\"><rect x=\"3\" y=\"3\" width=\"8\" height=\"8\" rx=\"1.5\"/><rect x=\"13\" y=\"3\" width=\"8\" height=\"8\" rx=\"1.5\"/><rect x=\"3\" y=\"13\" width=\"8\" height=\"8\" rx=\"1.5\"/><rect x=\"13\" y=\"13\" width=\"8\" height=\"8\" rx=\"1.5\"/></svg>",
-        0
+        0, 0, 0
     },
     {
         "murekkep", "Mürekkep", "Ofis", "0.8.5", "Arctian", "55 KB",
@@ -562,7 +641,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/murekkep.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#60A5FA\" stroke-width=\"1.8\"><path d=\"M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z\"/><path d=\"M14 3v6h6M8 13h8M8 17h6\"/></svg>",
-        0
+        0, 0, 0
     },
     {
         "abakus", "Abaküs", "Ofis", "0.8.4", "Arctian", "66 KB",
@@ -570,7 +649,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/abakus.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#34D399\" stroke-width=\"1.8\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M3 9h18M3 15h18M9 3v18M15 3v18\"/></svg>",
-        0
+        0, 0, 0
     },
     {
         "sahne", "Sahne", "Ofis", "0.8.4", "Arctian", "61 KB",
@@ -578,7 +657,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/sahne.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#FB923C\" stroke-width=\"1.8\"><rect x=\"2\" y=\"4\" width=\"20\" height=\"13\" rx=\"2\"/><path d=\"M8 21h8M12 17v4M7 10h10\"/></svg>",
-        0
+        0, 0, 0
     },
     {
         "mercek", "Mercek", "Ofis", "0.8.6", "Arctian", "50 KB",
@@ -586,7 +665,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/mercek.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#F87171\" stroke-width=\"1.8\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-4-4\"/></svg>",
-        0
+        0, 0, 0
     },
     {
         "python", "Python", "Geliştirici", "1.0", "Arctian", "615 KB",
@@ -594,7 +673,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/python.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#3B82F6\" stroke-width=\"1.8\"><path d=\"M8 7l-4 5 4 5M16 7l4 5-4 5M13 5l-2 14\"/></svg>",
-        1
+        1, 0, 0
     },
     {
         "lua", "Lua 5.4", "Geliştirici", "5.4.7", "Arctian", "351 KB",
@@ -602,7 +681,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/lua.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#60A5FA\" stroke-width=\"1.8\"><circle cx=\"11\" cy=\"13\" r=\"7\"/><circle cx=\"18\" cy=\"6\" r=\"2\"/></svg>",
-        1
+        1, 0, 0
     },
     {
         "sqlite3", "SQLite 3", "Geliştirici", "3.54.1", "Arctian", "1.5 MB",
@@ -610,7 +689,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/sqlite3.wlf",
         "fs",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#06B6D4\" stroke-width=\"1.8\"><ellipse cx=\"12\" cy=\"6\" rx=\"7\" ry=\"3\"/><path d=\"M5 6v12c0 1.66 3.13 3 7 3s7-1.34 7-3V6M5 12c0 1.66 3.13 3 7 3s7-1.34 7-3\"/></svg>",
-        1
+        1, 0, 0
     },
     {
         "make", "GNU Make", "Geliştirici", "4.4.1", "GNU / Arctian", "341 KB",
@@ -618,7 +697,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/make.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#F59E0B\" stroke-width=\"1.8\"><path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z\"/></svg>",
-        1
+        1, 0, 0
     },
     {
         "nano", "Nano", "Geliştirici", "1.0", "GNU / Arctian", "67 KB",
@@ -626,7 +705,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/nano.wlf",
         "fs",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#10B981\" stroke-width=\"1.8\"><path d=\"M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z\"/></svg>",
-        1
+        1, 0, 0
     },
     {
         "fetch", "Fetch", "Geliştirici", "1.0", "Arctian", "543 KB",
@@ -634,7 +713,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/fetch.wlf",
         "net,fs",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#38BDF8\" stroke-width=\"1.8\"><path d=\"M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2\"/></svg>",
-        1
+        1, 0, 0
     },
     {
         "tcc", "TCC", "Geliştirici", "0.9.27", "Bellard / Arctian", "367 KB",
@@ -642,7 +721,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/tcc.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#818CF8\" stroke-width=\"1.8\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/><path d=\"M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3\"/></svg>",
-        1
+        1, 0, 0
     },
     {
         "busybox", "BusyBox", "Geliştirici", "1.0", "Arctian", "383 KB",
@@ -650,7 +729,7 @@ static const ds_builtin_t g_builtin_apps[] = {
         "https://github.com/withermen/Arctian-OS/releases/download/apps-v1/busybox.wlf",
         "fs,exec",
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#94A3B8\" stroke-width=\"1.8\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M7 10l3 3-3 3M13 16h4\"/></svg>",
-        1
+        1, 0, 0
     }
 };
 #define DS_BUILTIN_N ((int)(sizeof(g_builtin_apps) / sizeof(g_builtin_apps[0])))
@@ -674,6 +753,10 @@ static void ds_enrich_app(ds_app_t *a) {
             if (!a->size[0])      dcpy(a->size, sizeof(a->size), b->size);
             if (!a->desc[0])      dcpy(a->desc, sizeof(a->desc), b->desc);
             if (!a->pkg[0])       dcpy(a->pkg, sizeof(a->pkg), b->pkg);
+            if (!a->pkg_arm64[0] && b->pkg_arm64 && b->pkg_arm64[0])
+                dcpy(a->pkg_arm64, sizeof(a->pkg_arm64), b->pkg_arm64);
+            if (!a->arch[0] && b->arch && b->arch[0])
+                dcpy(a->arch, sizeof(a->arch), b->arch);
             if (!a->perm[0])      dcpy(a->perm, sizeof(a->perm), b->perm);
             if (!a->icon[0])      dcpy(a->icon, sizeof(a->icon), b->icon);
             if (b->is_system)     a->is_system = 1;
@@ -731,12 +814,15 @@ static void ds_merge_entry(const ds_app_t *src) {
     ds_app_t *dst = 0;
     if (idx >= 0) {
         dst = &g_apps[idx];
+        if (dst->from_feed && ds_arch_ok(dst->arch) && !ds_arch_ok(src->arch))
+            return;
     } else {
         if (g_app_count >= DS_MAX_APPS) return;
         dst = &g_apps[g_app_count++];
         for (unsigned k = 0; k < sizeof(*dst); k++) ((char *)dst)[k] = 0;
         dcpy(dst->id, sizeof(dst->id), src->id);
     }
+    if (src->from_feed)    dst->from_feed = 1;
     if (src->title[0])     dcpy(dst->title, sizeof(dst->title), src->title);
     if (src->category[0])  dcpy(dst->category, sizeof(dst->category), src->category);
     if (src->version[0])   dcpy(dst->version, sizeof(dst->version), src->version);
@@ -744,6 +830,9 @@ static void ds_merge_entry(const ds_app_t *src) {
     if (src->size[0])      dcpy(dst->size, sizeof(dst->size), src->size);
     if (src->desc[0])      dcpy(dst->desc, sizeof(dst->desc), src->desc);
     if (src->pkg[0])       dcpy(dst->pkg, sizeof(dst->pkg), src->pkg);
+    if (src->pkg_arm64[0]) dcpy(dst->pkg_arm64, sizeof(dst->pkg_arm64), src->pkg_arm64);
+    if (src->pkg_x64[0])   dcpy(dst->pkg_x64, sizeof(dst->pkg_x64), src->pkg_x64);
+    if (src->arch[0])      dcpy(dst->arch, sizeof(dst->arch), src->arch);
     if (src->icon[0])      dcpy(dst->icon, sizeof(dst->icon), src->icon);
     if (src->perm[0])      dcpy(dst->perm, sizeof(dst->perm), src->perm);
     ds_enrich_app(dst);
@@ -778,6 +867,7 @@ static void ds_feed_parse(const char *t, uint32_t n, int merge_builtins) {
                 t[ls + 2] == 'p' && t[ls + 3] == 'p') {
                 if (has_tmp) ds_merge_entry(&tmp);
                 for (unsigned k = 0; k < sizeof(tmp); k++) ((char *)&tmp)[k] = 0;
+                tmp.from_feed = 1;
                 has_tmp = 1;
                 continue;
             }
@@ -799,24 +889,46 @@ static void ds_feed_parse(const char *t, uint32_t n, int merge_builtins) {
             else if (key_is(key, klen, "size")) dcpy(tmp.size, sizeof(tmp.size), val);
             else if (key_is(key, klen, "desc")) dcpy(tmp.desc, sizeof(tmp.desc), val);
             else if (key_is(key, klen, "package")) dcpy(tmp.pkg, sizeof(tmp.pkg), val);
+            else if (key_is(key, klen, "pkg_aarch64") || key_is(key, klen, "pkg_arm64"))
+                dcpy(tmp.pkg_arm64, sizeof(tmp.pkg_arm64), val);
+            else if (key_is(key, klen, "pkg_x86_64"))
+                dcpy(tmp.pkg_x64, sizeof(tmp.pkg_x64), val);
+            else if (key_is(key, klen, "arch")) dcpy(tmp.arch, sizeof(tmp.arch), val);
             else if (key_is(key, klen, "icon")) dcpy(tmp.icon, sizeof(tmp.icon), val);
             else if (key_is(key, klen, "permissions")) dcpy(tmp.perm, sizeof(tmp.perm), val);
         } else {
-            /* Satir bazli katalog: ad=url */
+            /* Satir bazli katalog: ad=url (veya ad.arch=, ad.pkg_aarch64=) */
             uint32_t eq = ls;
             while (eq < le && t[eq] != '=') eq++;
             if (eq <= ls || eq >= le) continue;
             for (unsigned k = 0; k < sizeof(tmp); k++) ((char *)&tmp)[k] = 0;
 
-            int idlen = (int)(eq - ls);
+            uint32_t dot = ls;
+            while (dot < eq && t[dot] != '.') dot++;
+            int idlen = (int)(dot - ls);
+            if (idlen <= 0) continue;
             if (idlen >= (int)sizeof(tmp.id)) idlen = (int)sizeof(tmp.id) - 1;
             for (int k = 0; k < idlen; k++) tmp.id[k] = t[ls + (uint32_t)k];
             tmp.id[idlen] = 0;
 
+            char val[DS_PKG_MAX];
             int vlen = (int)(le - eq - 1);
-            if (vlen >= (int)sizeof(tmp.pkg)) vlen = (int)sizeof(tmp.pkg) - 1;
-            for (int k = 0; k < vlen; k++) tmp.pkg[k] = t[eq + 1 + (uint32_t)k];
-            tmp.pkg[vlen] = 0;
+            if (vlen >= (int)sizeof(val)) vlen = (int)sizeof(val) - 1;
+            for (int k = 0; k < vlen; k++) val[k] = t[eq + 1 + (uint32_t)k];
+            val[vlen] = 0;
+
+            if (dot < eq) {
+                const char *sub = t + dot + 1;
+                int slen = (int)(eq - dot - 1);
+                if (key_is(sub, slen, "arch")) dcpy(tmp.arch, sizeof(tmp.arch), val);
+                else if (key_is(sub, slen, "pkg_aarch64") || key_is(sub, slen, "pkg_arm64"))
+                    dcpy(tmp.pkg_arm64, sizeof(tmp.pkg_arm64), val);
+                else if (key_is(sub, slen, "pkg_x86_64"))
+                    dcpy(tmp.pkg_x64, sizeof(tmp.pkg_x64), val);
+                else continue;
+            } else {
+                dcpy(tmp.pkg, sizeof(tmp.pkg), val);
+            }
 
             ds_merge_entry(&tmp);
         }
@@ -976,9 +1088,9 @@ static int g_feed_rc;
 static void ds_feed_work(void *u) { (void)u; g_feed_rc = ds_feed_load(); }
 static void ds_feed_done(void *u) {
     (void)u;
-    if (g_feed_rc == 0) ds_status("Katalog hazır", ADL_OK);
-    else if (g_offline_fallback) ds_status("Çevrimdışı katalog", ADL_TEXT_DIM);
-    else ds_status("Sunucuya ulaşılamadı", ADL_DANGER);
+    if (g_feed_rc == 0) ds_status("Katalog hazır (" ARCTIAN_ARCH_NAME ")", ADL_OK);
+    else if (g_offline_fallback) ds_status("Çevrimdışı katalog (" ARCTIAN_ARCH_NAME ")", ADL_TEXT_DIM);
+    else ds_status("Sunucuya ulaşılamadı (" ARCTIAN_ARCH_NAME ")", ADL_DANGER);
     ds_rebuild();
 }
 static void ds_feed_fetch(void) {
@@ -1103,6 +1215,11 @@ static void ds_install_done(void *u) {
 static void ds_do_install(int idx) {
     if (idx < 0 || idx >= g_app_count) return;
     ds_app_t *a = &g_apps[idx];
+    if (!ds_arch_ok(a->arch)) {
+        ds_status("Paket mimarisi uyumsuz", ADL_DANGER);
+        ds_render_now();
+        return;
+    }
     if (a->perm[0] && g_confirm_idx != idx) {
         g_confirm_idx = idx;
         g_detail_idx = idx;
@@ -1111,11 +1228,13 @@ static void ds_do_install(int idx) {
         return;
     }
     g_confirm_idx = -1;
-    if (!a->pkg[0]) { ds_status("Paket adresi yok", ADL_DANGER); ds_render_now(); return; }
+    char pkg_url[DS_PKG_MAX];
+    ds_pick_pkg(a, pkg_url, sizeof(pkg_url));
+    if (!pkg_url[0]) { ds_status("Paket adresi yok", ADL_DANGER); ds_render_now(); return; }
     if (!arctian_store || !arctian_store->install) {
         ds_status("Uygulama platformu yok", ADL_DANGER); ds_render_now(); return;
     }
-    ds_make_url(g_inst_url, sizeof(g_inst_url), a->pkg);
+    ds_make_url(g_inst_url, sizeof(g_inst_url), pkg_url);
     ds_status("İndiriliyor ve doğrulanıyor...", ADL_WARN);
     ds_render_now();
 
@@ -1369,6 +1488,7 @@ static void ds_win_del_cb(lv_event_t *e) {
 
 /* ---------------- Kartlar ---------------- */
 static int ds_app_matches(const ds_app_t *a) {
+    if (!ds_arch_ok(a->arch)) return 0;
     if (!g_query[0] && !g_filter_cat[0]) return 1;
     int ok = 1;
     if (g_query[0])
@@ -1405,6 +1525,9 @@ static lv_obj_t *ds_action_row(lv_obj_t *parent, int idx, int h_dp) {
         lv_obj_t *db = ds_button_ol(br, "Kaldır", dk_s(70), dk_s(h_dp));
         if (s_font_small) lv_obj_set_style_text_font(db, s_font_small, 0);
         lv_obj_add_event_cb(db, ds_uninstall_cb, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
+    } else if (!ds_arch_ok(a->arch)) {
+        ds_badge_pill(br, "Mimari uyumsuz",
+                      ds_dark_glass() ? 0x2B1B24u : ADL_SURFACE_2, ADL_DANGER);
     } else {
         lv_obj_t *ib = ds_button(br, "Kur", ADL_ACCENT, 0xFFFFFF, dk_s(76), dk_s(h_dp));
         if (s_font_small) lv_obj_set_style_text_font(ib, s_font_small, 0);
@@ -1658,19 +1781,25 @@ static void ds_page_home(void) {
         ds_load_offline_catalog();
     }
 
-    if (g_app_count == 0) {
+    int vis[DS_MAX_APPS];
+    int vis_n = 0;
+    for (int i = 0; i < g_app_count; i++) {
+        if (ds_arch_ok(g_apps[i].arch)) vis[vis_n++] = i;
+    }
+
+    if (vis_n == 0) {
         ds_section(g_content, "MAĞAZA");
         lv_obj_t *m = lv_label_create(g_content);
-        lv_label_set_text(m, "Henüz uygulama yok.");
+        lv_label_set_text(m, "Bu mimari için uyumlu uygulama yok.");
         lv_obj_set_style_text_color(m, lv_color_hex(ADL_TEXT_DIM), 0);
         return;
     }
 
-    /* 1. One cikan uygulama (Mozilla Firefox 161) */
-    ds_hero(g_content, 0);
+    /* 1. One cikan uygulama */
+    ds_hero(g_content, vis[0]);
 
     /* 2. Onerilenler: uc esit kart + tiklanabilir "Tumunu gor >" */
-    if (g_app_count > 1) {
+    if (vis_n > 1) {
         lv_obj_t *hdr = lv_obj_create(g_content);
         lv_obj_remove_style_all(hdr);
         lv_obj_set_size(hdr, LV_PCT(100), LV_SIZE_CONTENT);
@@ -1696,12 +1825,12 @@ static void ds_page_home(void) {
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_style_pad_column(row, dk_s(10), 0);
         lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-        int n = g_app_count < 4 ? g_app_count : 4;
-        for (int i = 1; i < n; i++) ds_rec_card(row, i);
+        int n = vis_n < 4 ? vis_n : 4;
+        for (int i = 1; i < n; i++) ds_rec_card(row, vis[i]);
     }
 
     /* 3. Populer: uygulamalarin sirali listesi (ilk alti) */
-    if (g_app_count > 0) {
+    if (vis_n > 0) {
         ds_section(g_content, "Popüler");
         lv_obj_t *col = lv_obj_create(g_content);
         lv_obj_remove_style_all(col);
@@ -1710,14 +1839,14 @@ static void ds_page_home(void) {
         lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
         lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
         int rank = 1;
-        int lim = g_app_count < 6 ? g_app_count : 6;
-        for (int i = 0; i < lim; i++) ds_pop_row(col, i, rank++);
+        int lim = vis_n < 6 ? vis_n : 6;
+        for (int i = 0; i < lim; i++) ds_pop_row(col, vis[i], rank++);
     }
 
     /* 4. Tum Ring-3 & Ofis uygulamalari izgarasi */
     ds_section(g_content, "Tüm Uygulamalar");
     lv_obj_t *grid = ds_grid(g_content);
-    for (int i = 0; i < g_app_count; i++) ds_card(grid, i);
+    for (int i = 0; i < vis_n; i++) ds_card(grid, vis[i]);
 }
 
 static void ds_page_search(void) {
@@ -1774,11 +1903,13 @@ static void ds_page_cats(void) {
     lv_obj_t *all = ds_cat_pill(row, "Tümü", g_filter_cat[0] == 0);
     lv_obj_add_event_cb(all, ds_cat_cb, LV_EVENT_CLICKED, (void *)"");
 
-    /* Kategorileri katalogdan topla (tekil). */
+    /* Kategorileri katalogdan topla (tekil, yalniz uyumlu mimari). */
     for (int i = 0; i < g_app_count; i++) {
+        if (!ds_arch_ok(g_apps[i].arch)) continue;
         const char *cat = g_apps[i].category[0] ? g_apps[i].category : "Genel";
         int seen = 0;
         for (int j = 0; j < i; j++) {
+            if (!ds_arch_ok(g_apps[j].arch)) continue;
             const char *cj = g_apps[j].category[0] ? g_apps[j].category : "Genel";
             if (deq_ci(cj, cat)) { seen = 1; break; }
         }
@@ -2527,7 +2658,7 @@ void app_entry(lv_obj_t *win, asi_t *asi) {
     ds_set_nav_active();
     ds_page_home();
 
-    ds_status("Katalog güncelleniyor...", ADL_TEXT_DIM);
+    ds_status("Katalog güncelleniyor... (" ARCTIAN_ARCH_NAME ")", ADL_TEXT_DIM);
     ds_render_now();
     ds_feed_fetch();
     if (!dstarts(g_catalog_url, "https://github.com/")) ds_walls_fetch();

@@ -13,8 +13,6 @@ CC      ?= gcc
 LD      ?= ld
 AR      ?= ar
 OBJCOPY ?= objcopy
-ZIG     ?= zig
-RUSTC   ?= rustc
 QEMU    ?= qemu-system-x86_64
 OUT_DIR ?= build
 
@@ -36,6 +34,11 @@ endif
 T07_TEST ?= 0
 ifeq ($(T07_TEST),1)
 override EXTRA_CFLAGS += -DARCTIAN_07_TEST
+endif
+
+DS_TEST ?= 0
+ifeq ($(DS_TEST),1)
+override EXTRA_CFLAGS += -DARCTIAN_DS_TEST
 endif
 
 # 0.9.1: B1 ring 3 izolasyon selftesti. Normal acilista KAPALI: masaustu
@@ -86,9 +89,10 @@ COMMON = -std=gnu11 -m64 -ffreestanding -nostdlib -nostartfiles -nodefaultlibs \
 
 CORE_INCLUDES = -Iinclude/arctian -Imain_kernel -Ikernel_plus/drivers -Ikernel_plus/net \
                 -Ikernel_plus/tls -Ikernel_plus/posix -Ikernel_plus/system \
-                -Iinstall -Ilib -Ithird_party -Ithird_party/mbedtls/include
+                -Iinstall -Ilib -Ilib/core -Ilib/drivers -Ilib/storage -Ilib/fs \
+                -Ilib/crypto -Ilib/wolf -Ithird_party -Ithird_party/mbedtls/include
 
-DESKTOP_INCLUDES = $(CORE_INCLUDES) -Idesktop -Idesktop/port -Idesktop/theme \
+DESKTOP_INCLUDES = $(CORE_INCLUDES) -Ilib/gfx -Idesktop -Idesktop/port -Idesktop/theme \
                    -Ithird_party/lvgl -DLV_CONF_INCLUDE_SIMPLE
 
 
@@ -99,10 +103,13 @@ DESKTOP_INCLUDES = $(CORE_INCLUDES) -Idesktop -Idesktop/port -Idesktop/theme \
 # "No rule to make target ../../desktop/port/lv_port.c" hatasiyla duruyordu.
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 
-LIB_SRCS = lib/util.c lib/console.c lib/printf.c lib/alloc.c lib/storage.c \
-           lib/serial.c lib/sbio.c lib/atapi.c lib/iso9660.c lib/media.c lib/fs.c lib/mmio.c \
-           lib/blockdev.c lib/blk_ata.c lib/blk_ahci.c lib/blk_nvme.c lib/afs.c lib/fat32.c lib/klog.c \
-           lib/netdev.c lib/diag.c lib/ec.c
+LIB_SRCS = lib/core/util.c lib/core/console.c lib/core/printf.c lib/core/alloc.c \
+           lib/core/sbio.c lib/core/klog.c lib/core/diag.c \
+           lib/drivers/serial.c lib/drivers/atapi.c lib/drivers/mmio.c \
+           lib/drivers/blk_ata.c lib/drivers/blk_ahci.c lib/drivers/blk_nvme.c \
+           lib/drivers/netdev.c lib/drivers/ec.c \
+           lib/storage/storage.c lib/storage/media.c lib/storage/blockdev.c \
+           lib/fs/iso9660.c lib/fs/fs.c lib/fs/afs.c lib/fs/fat32.c
 
 # main_kernel (.wlf yukleyicisini TASIMAZ): vmm_space/wlf_user yalniz
 # kernel_plus'a baglanir. Bu dosyalar main_kernel'e girdiginde bss buyuyup
@@ -111,14 +118,14 @@ LIB_SRCS = lib/util.c lib/console.c lib/printf.c lib/alloc.c lib/storage.c \
 MAIN_C   = $(filter-out main_kernel/wlf_user.c main_kernel/vmm_space.c,$(wildcard main_kernel/*.c)) $(LIB_SRCS)
 MAIN_ASM = $(filter-out main_kernel/isr.asm,$(wildcard main_kernel/*.asm))
 ISR_STUB_OBJ = $(BUILD)/main_kernel/isr_stubs.o
-RECOVER_OBJ  = $(BUILD)/lib/recover.o
+RECOVER_OBJ  = $(BUILD)/lib/core/recover.o
 
 INSTALL_C = install/installer.c $(LIB_SRCS)
 
 KP_C = kernel_plus/init.c main_kernel/idt.c main_kernel/isr.c main_kernel/paging.c \
        main_kernel/syscall.c main_kernel/pic.c \
        main_kernel/loader.c main_kernel/vmm_space.c main_kernel/wlf_user.c \
-       $(LIB_SRCS) lib/mbedtls_port.c \
+       $(LIB_SRCS) lib/crypto/mbedtls_port.c \
        $(wildcard kernel_plus/drivers/*.c) \
        $(wildcard kernel_plus/net/*.c) \
        $(wildcard kernel_plus/tls/*.c) \
@@ -133,36 +140,42 @@ MBEDTLS_SRCS = $(wildcard $(MBEDTLS_DIR)/library/*.c)
 MBEDTLS_OBJS = $(patsubst $(MBEDTLS_DIR)/library/%.c,$(BUILD)/mbedtls/%.o,$(MBEDTLS_SRCS))
 MBEDTLS_LIB  = $(BUILD)/mbedtls/libmbedtls.a
 
-DESKTOP_C = $(wildcard desktop/*.c) desktop/port/lv_port.c desktop/theme/adl_wolf.c lib/crt.c lib/png.c lib/svg.c
-FONT_TTF  = design/font/Inter.ttf
-FONT_ARIMO_TTF = design/font/ArimoBold.ttf
-FONT_ARIMO_OBJ = $(BUILD)/desktop/assets/font_arimo.o
-FONT_OBJ  = $(BUILD)/desktop/assets/font_data.o
-FONT_ANTON_TTF = design/font/Anton-Regular.ttf
-FONT_ANTON_OBJ = $(BUILD)/desktop/assets/font_anton.o
-FONT_ABRIL_TTF = design/font/AbrilFatface-Regular.ttf
-FONT_ABRIL_OBJ = $(BUILD)/desktop/assets/font_abril.o
-FONT_SERIF_TTF = design/font/DejaVuSerif-Bold.ttf
-FONT_SERIF_OBJ = $(BUILD)/desktop/assets/font_serif.o
+DESKTOP_EXCLUDES := $(if $(filter 1,$(T06_TEST)),,desktop/t06test.c) \
+                    $(if $(filter 1,$(T07_TEST)),,desktop/t07test.c) \
+                    $(if $(filter 1,$(DS_TEST)),,desktop/selftest.c)
+DESKTOP_C = $(filter-out $(DESKTOP_EXCLUDES),$(wildcard desktop/*.c)) \
+            desktop/port/lv_port.c desktop/theme/adl_wolf.c \
+            lib/core/crt.c lib/gfx/png.c lib/gfx/svg.c
+
+ASSET_OBJS :=
+define BIN2C_ASSET
+ASSET_OBJS += $$(BUILD)/desktop/assets/$(2).o
+$$(BUILD)/desktop/assets/$(2).c: $(1) tools/bin2c.py
+	@mkdir -p $$(dir $$@)
+	python3 tools/bin2c.py $(1) $$@ $(3)
+
+$$(BUILD)/desktop/assets/$(2).o: $$(BUILD)/desktop/assets/$(2).c
+	@mkdir -p $$(dir $$@)
+	$$(CC) $$(COMMON) $$(DESKTOP_INCLUDES) -c -o $$@ $$<
+endef
+
+$(eval $(call BIN2C_ASSET,design/font/Inter.ttf,font_data,font_ttf))
+$(eval $(call BIN2C_ASSET,design/font/ArimoBold.ttf,font_arimo,font_arimo))
+$(eval $(call BIN2C_ASSET,design/font/Anton-Regular.ttf,font_anton,font_anton))
+$(eval $(call BIN2C_ASSET,design/font/AbrilFatface-Regular.ttf,font_abril,font_abril))
+$(eval $(call BIN2C_ASSET,design/font/DejaVuSerif-Bold.ttf,font_serif,font_serif))
 # IBM Plex Sans (SIL OFL) - dock yazi tipi
-FONT_PLEX_TTF = design/font/IBMPlexSans-Regular.ttf
-FONT_PLEX_OBJ = $(BUILD)/desktop/assets/font_plex.o
-FONT_PLEX_SB_TTF = design/font/IBMPlexSans-SemiBold.ttf
-FONT_PLEX_SB_OBJ = $(BUILD)/desktop/assets/font_plex_sb.o
+$(eval $(call BIN2C_ASSET,design/font/IBMPlexSans-Regular.ttf,font_plex,font_plex))
+$(eval $(call BIN2C_ASSET,design/font/IBMPlexSans-SemiBold.ttf,font_plex_sb,font_plex_sb))
 # Manrope (SIL OFL) - giris ekranlari (giris.md sartnamesi)
-FONT_MANROPE_THIN_TTF = design/font/Manrope-Thin.ttf
-FONT_MANROPE_THIN_OBJ = $(BUILD)/desktop/assets/font_manrope_thin.o
-FONT_MANROPE_SB_TTF = design/font/Manrope-SemiBold.ttf
-FONT_MANROPE_SB_OBJ = $(BUILD)/desktop/assets/font_manrope_sb.o
-FONT_MANROPE_BOLD_TTF = design/font/Manrope-Bold.ttf
-FONT_MANROPE_BOLD_OBJ = $(BUILD)/desktop/assets/font_manrope_bold.o
-WALL_PNG  = design/wallpaper/back.png
-WALL_OBJ  = $(BUILD)/desktop/assets/wallpaper_data.o
-LOGO_PNG  = design/logo/logo.png
-LOGO_OBJ  = $(BUILD)/desktop/assets/logo_data.o
+$(eval $(call BIN2C_ASSET,design/font/Manrope-Thin.ttf,font_manrope_thin,font_manrope_thin))
+$(eval $(call BIN2C_ASSET,design/font/Manrope-SemiBold.ttf,font_manrope_sb,font_manrope_sb))
+$(eval $(call BIN2C_ASSET,design/font/Manrope-Bold.ttf,font_manrope_bold,font_manrope_bold))
+$(eval $(call BIN2C_ASSET,design/wallpaper/back.png,wallpaper_data,wallpaper_png))
+$(eval $(call BIN2C_ASSET,design/logo/logo.png,logo_data,logo_png))
 
 # Kullanici uygulamalari (desktop/apps/*)
-APP_DIRS    = $(notdir $(wildcard desktop/apps/*))
+APP_DIRS    = $(filter-out wolf_engine,$(notdir $(wildcard desktop/apps/*)))
 APP_OBJS    = $(addprefix $(BUILD)/apps/,$(addsuffix .o,$(APP_DIRS)))
 APPS_REG_C  = $(BUILD)/desktop/apps_registry.c
 APPS_REG_OBJ = $(BUILD)/desktop/apps_registry.o
@@ -192,10 +205,10 @@ LVGL_C = $(shell find third_party/lvgl/src -name '*.c' \
 MAIN_OBJS    = $(patsubst %.c,$(BUILD)/%.o,$(MAIN_C)) $(patsubst %.asm,$(BUILD)/%.o,$(MAIN_ASM)) $(ISR_STUB_OBJ) $(RECOVER_OBJ)
 INSTALL_OBJS = $(patsubst %.c,$(BUILD)/%.o,$(INSTALL_C))
 KP_OBJS      = $(patsubst %.c,$(BUILD)/%.o,$(KP_C)) $(patsubst %.S,$(BUILD)/%.o,$(KP_ASM)) $(BUILD)/main_kernel/ring3_user.o $(ISR_STUB_OBJ) $(RECOVER_OBJ)
-DESKTOP_OBJS = $(patsubst %.c,$(BUILD)/%.o,$(DESKTOP_C)) $(patsubst %.c,$(BUILD)/%.o,$(LVGL_C)) $(FONT_OBJ) $(FONT_ANTON_OBJ) $(FONT_ABRIL_OBJ) $(FONT_SERIF_OBJ) $(FONT_ARIMO_OBJ) $(FONT_PLEX_OBJ) $(FONT_PLEX_SB_OBJ) $(FONT_MANROPE_THIN_OBJ) $(FONT_MANROPE_SB_OBJ) $(FONT_MANROPE_BOLD_OBJ) $(WALL_OBJ) $(LOGO_OBJ) $(APP_OBJS) $(APPS_REG_OBJ) $(RECOVER_OBJ)
+DESKTOP_OBJS = $(patsubst %.c,$(BUILD)/%.o,$(DESKTOP_C)) $(patsubst %.c,$(BUILD)/%.o,$(LVGL_C)) $(ASSET_OBJS) $(APP_OBJS) $(APPS_REG_OBJ) $(RECOVER_OBJ)
 
-.PHONY: all boot main_kernel install kernel_plus desktop pack qemu qemu-iso clean store-packs FORCE \
-        efi test-uefi test-net test-isolation test-smp
+.PHONY: all boot main_kernel install kernel_plus desktop pack qemu qemu-iso clean FORCE \
+        efi test-uefi test-isolation test-smp
 
 all: pack
 
@@ -213,14 +226,6 @@ PACK_EFI  := $(if $(HAS_PE_LD),efi,)
 
 pack: boot main_kernel install kernel_plus desktop $(PACK_EFI)
 	ARCTIAN_OBJ=$(BUILD) ARCTIAN_OUT_IMG=$(OUT_DIR)/arctian.img ARCTIAN_OUT_ISO=$(OUT_DIR)/arctian.iso ARCTIAN_UEFI_EFI=$(UEFI_EFI) python3 tools/arctianpack.py
-
-# 0.7: uygulama bicimi yalnizca .wlf. Eski .dpk hatti kaldirildi: paketler
-# desktop sembol ADRESLERINE mutlak linkleniyordu, bu yuzden desktop her
-# yenilendiginde tum paketlerin yeniden uretilmesi gerekiyordu. .wlf native
-# yalnizca wolf_api_t fonksiyon tablosunu gorur; adres kaymasi sorunu yoktur.
-store-packs:
-	@echo "  .dpk uretimi 0.7'de kaldirildi; uygulamalar .wlf olarak paketlenir"
-	@echo "  bir ornek derle:  cd sdk/examples/uidemo && sh ../../build.sh"
 
 debug:
 	rm -f $(BUILD)/desktop/main.o $(BUILD)/desktop/lock.o $(BUILD)/install/installer.o $(BUILD)/kernel_plus/init.o
@@ -248,11 +253,11 @@ $(BUILD)/third_party/lvgl/%.o: third_party/lvgl/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
-$(BUILD)/lib/png.o: lib/png.c
+$(BUILD)/lib/gfx/png.o: lib/gfx/png.c
 	@mkdir -p $(dir $@)
 	$(CC) $(COMMON) -O3 $(DESKTOP_INCLUDES) -c -o $@ $<
 
-$(BUILD)/lib/svg.o: lib/svg.c
+$(BUILD)/lib/gfx/svg.o: lib/gfx/svg.c
 	@mkdir -p $(dir $@)
 	$(CC) $(COMMON) -O3 $(DESKTOP_INCLUDES) -c -o $@ $<
 
@@ -303,103 +308,6 @@ $(MBEDTLS_LIB): $(MBEDTLS_OBJS)
 # 0.9.1: lexbor (Apache-2.0 HTML ayristirici) kaldirildi. Tek kullanicisi
 # olan deneysel "lexbor" tarayici uygulamasi silindi; yerlesik Tarayici
 # kendi HTML/CSS ayristiricisini kullanir. Kutuphane linklenmiyor.
-
-$(BUILD)/desktop/assets/font_data.c: $(FONT_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_TTF) $@ font_ttf
-
-$(FONT_OBJ): $(BUILD)/desktop/assets/font_data.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/font_arimo.c: $(FONT_ARIMO_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_ARIMO_TTF) $@ font_arimo
-
-$(FONT_ARIMO_OBJ): $(BUILD)/desktop/assets/font_arimo.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/font_anton.c: $(FONT_ANTON_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_ANTON_TTF) $@ font_anton
-
-$(FONT_ANTON_OBJ): $(BUILD)/desktop/assets/font_anton.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/font_abril.c: $(FONT_ABRIL_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_ABRIL_TTF) $@ font_abril
-
-$(FONT_ABRIL_OBJ): $(BUILD)/desktop/assets/font_abril.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/font_serif.c: $(FONT_SERIF_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_SERIF_TTF) $@ font_serif
-
-$(FONT_SERIF_OBJ): $(BUILD)/desktop/assets/font_serif.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/font_plex.c: $(FONT_PLEX_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_PLEX_TTF) $@ font_plex
-
-$(FONT_PLEX_OBJ): $(BUILD)/desktop/assets/font_plex.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/font_plex_sb.c: $(FONT_PLEX_SB_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_PLEX_SB_TTF) $@ font_plex_sb
-
-$(FONT_PLEX_SB_OBJ): $(BUILD)/desktop/assets/font_plex_sb.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-# Manrope (giris ekranlari)
-$(BUILD)/desktop/assets/font_manrope_thin.c: $(FONT_MANROPE_THIN_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_MANROPE_THIN_TTF) $@ font_manrope_thin
-
-$(FONT_MANROPE_THIN_OBJ): $(BUILD)/desktop/assets/font_manrope_thin.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/font_manrope_sb.c: $(FONT_MANROPE_SB_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_MANROPE_SB_TTF) $@ font_manrope_sb
-
-$(FONT_MANROPE_SB_OBJ): $(BUILD)/desktop/assets/font_manrope_sb.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/font_manrope_bold.c: $(FONT_MANROPE_BOLD_TTF) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(FONT_MANROPE_BOLD_TTF) $@ font_manrope_bold
-
-$(FONT_MANROPE_BOLD_OBJ): $(BUILD)/desktop/assets/font_manrope_bold.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/wallpaper_data.c: $(WALL_PNG) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(WALL_PNG) $@ wallpaper_png
-
-$(WALL_OBJ): $(BUILD)/desktop/assets/wallpaper_data.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
-
-$(BUILD)/desktop/assets/logo_data.c: $(LOGO_PNG) tools/bin2c.py
-	@mkdir -p $(dir $@)
-	python3 tools/bin2c.py $(LOGO_PNG) $@ logo_png
-
-$(LOGO_OBJ): $(BUILD)/desktop/assets/logo_data.c
-	@mkdir -p $(dir $@)
-	$(CC) $(COMMON) $(DESKTOP_INCLUDES) -c -o $@ $<
 
 $(APPS_REG_C): $(wildcard desktop/apps/*/app.json) $(wildcard desktop/apps/*/icon.*) tools/gen_apps.py
 	@mkdir -p $(dir $@)
@@ -489,7 +397,7 @@ $(UEFI_EFI): $(UEFI_OBJS) $(UEFI_DIR)/linker.ld
 # --- AP trampoline (S6, SMP) ----------------------------------------------
 # 16-bit gercek mod blob'u; apboot.c icine .incbin ile gomulur. Yol sabit
 # (build/obj-<hash> degil) cunku .incbin derleme aninda okunur.
-AP_TRAMP_BIN = build/ap_trampoline.bin
+AP_TRAMP_BIN = $(OUT_DIR)/ap_trampoline.bin
 
 $(AP_TRAMP_BIN): kernel_plus/system/ap_trampoline.asm
 	@mkdir -p $(dir $@)
@@ -506,10 +414,6 @@ test-uefi: efi
 	@test -f tests/uefi/run.sh || { echo "HATA: tests/uefi/run.sh yok (S1)"; exit 1; }
 	sh tests/uefi/run.sh
 
-test-net:
-	@test -f tests/net/run.sh || { echo "HATA: tests/net/run.sh yok (S4)"; exit 1; }
-	sh tests/net/run.sh
-
 test-isolation:
 	@test -f tests/isolation/run.sh || { echo "HATA: tests/isolation/run.sh yok (S5)"; exit 1; }
 	bash tests/isolation/run.sh
@@ -520,5 +424,139 @@ test-smp:
 
 clean:
 	rm -rf $(OUT_DIR)
+
+# --- Raspberry Pi 4 (BCM2711 AArch64) --------------------------------------
+AARCH64_CC      ?= aarch64-linux-gnu-gcc
+AARCH64_LD      ?= aarch64-linux-gnu-ld
+AARCH64_OBJCOPY ?= aarch64-linux-gnu-objcopy
+AARCH64_LIBGCC   = $(shell $(AARCH64_CC) -print-libgcc-file-name)
+
+RPI4_DIR        = arch/aarch64
+RPI4_BUILD      = $(OUT_DIR)/rpi4
+RPI4_OBJ_DIR    = $(RPI4_BUILD)/obj
+RPI4_ELF        = $(RPI4_BUILD)/kernel8.elf
+RPI4_KERNEL     = $(RPI4_BUILD)/kernel8.img
+RPI4_IMG        = $(OUT_DIR)/arctian-$(VERSION_STR)-rpi4.img
+
+# Katman 2: FPU/NEON enabled (no -mgeneral-regs-only) so LVGL/tiny_ttf/svg/png floats work
+RPI4_BASE_CFLAGS = -std=gnu11 -ffreestanding -nostdlib -nostartfiles -nodefaultlibs \
+                   -fno-pic -fno-asynchronous-unwind-tables -fno-stack-protector \
+                   -DNDEBUG -MMD -MP $(VERSION_CFLAGS) $(EXTRA_CFLAGS)
+RPI4_CFLAGS      = $(RPI4_BASE_CFLAGS) -Wall -Wextra -Werror -O2 \
+                   -I$(RPI4_DIR) -Iinclude/arctian -Ilib/core
+RPI4_DSK_CFLAGS  = $(RPI4_BASE_CFLAGS) -Wall -Wextra -O2 $(DESKTOP_INCLUDES)
+
+RPI4_C_SRCS     = $(sort $(wildcard $(RPI4_DIR)/*.c))
+RPI4_S_SRCS     = $(sort $(wildcard $(RPI4_DIR)/*.S))
+RPI4_ARCH_OBJS  = $(patsubst $(RPI4_DIR)/%.c,$(RPI4_OBJ_DIR)/arch/%.o,$(RPI4_C_SRCS)) \
+                  $(patsubst $(RPI4_DIR)/%.S,$(RPI4_OBJ_DIR)/arch/%.o,$(RPI4_S_SRCS))
+
+RPI4_ASSET_OBJS :=
+define RPI4_BIN2C_ASSET
+RPI4_ASSET_OBJS += $$(RPI4_OBJ_DIR)/desktop/assets/$(2).o
+$$(RPI4_OBJ_DIR)/desktop/assets/$(2).c: $(1) tools/bin2c.py
+	@mkdir -p $$(dir $$@)
+	python3 tools/bin2c.py $(1) $$@ $(3)
+
+$$(RPI4_OBJ_DIR)/desktop/assets/$(2).o: $$(RPI4_OBJ_DIR)/desktop/assets/$(2).c
+	@mkdir -p $$(dir $$@)
+	$$(AARCH64_CC) $$(RPI4_DSK_CFLAGS) -c -o $$@ $$<
+endef
+
+$(eval $(call RPI4_BIN2C_ASSET,design/font/Inter.ttf,font_data,font_ttf))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/ArimoBold.ttf,font_arimo,font_arimo))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/Anton-Regular.ttf,font_anton,font_anton))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/AbrilFatface-Regular.ttf,font_abril,font_abril))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/DejaVuSerif-Bold.ttf,font_serif,font_serif))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/IBMPlexSans-Regular.ttf,font_plex,font_plex))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/IBMPlexSans-SemiBold.ttf,font_plex_sb,font_plex_sb))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/Manrope-Thin.ttf,font_manrope_thin,font_manrope_thin))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/Manrope-SemiBold.ttf,font_manrope_sb,font_manrope_sb))
+$(eval $(call RPI4_BIN2C_ASSET,design/font/Manrope-Bold.ttf,font_manrope_bold,font_manrope_bold))
+$(eval $(call RPI4_BIN2C_ASSET,design/wallpaper/back.png,wallpaper_data,wallpaper_png))
+$(eval $(call RPI4_BIN2C_ASSET,design/logo/logo.png,logo_data,logo_png))
+
+RPI4_APP_OBJS     = $(addprefix $(RPI4_OBJ_DIR)/apps/,$(addsuffix .o,$(APP_DIRS)))
+RPI4_APPS_REG_C   = $(RPI4_OBJ_DIR)/desktop/apps_registry.c
+RPI4_APPS_REG_OBJ = $(RPI4_OBJ_DIR)/desktop/apps_registry.o
+
+RPI4_DSK_OBJS   = $(patsubst %.c,$(RPI4_OBJ_DIR)/%.o,$(DESKTOP_C)) \
+                  $(patsubst %.c,$(RPI4_OBJ_DIR)/%.o,$(LVGL_C)) \
+                  $(RPI4_ASSET_OBJS) $(RPI4_APP_OBJS) $(RPI4_APPS_REG_OBJ)
+
+RPI4_OBJS       = $(RPI4_ARCH_OBJS) $(RPI4_DSK_OBJS)
+
+-include $(shell find $(RPI4_OBJ_DIR) -name '*.d' 2>/dev/null)
+
+.PHONY: rpi4 rpi4-img qemu-rpi4
+
+$(RPI4_OBJ_DIR)/arch/%.o: $(RPI4_DIR)/%.c $(RPI4_DIR)/arch.h $(RPI4_DIR)/font8x16.h
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_CFLAGS) -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/arch/%.o: $(RPI4_DIR)/%.S
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_CFLAGS) -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/third_party/lvgl/src/draw/sw/%.o: third_party/lvgl/src/draw/sw/%.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -O3 -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/third_party/lvgl/%.o: third_party/lvgl/%.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/lib/gfx/png.o: lib/gfx/png.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -O3 -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/lib/gfx/svg.o: lib/gfx/svg.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -O3 -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/desktop/wallpaper.o: desktop/wallpaper.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -O3 -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -c -o $@ $<
+
+$(RPI4_APPS_REG_C): $(wildcard desktop/apps/*/app.json) $(wildcard desktop/apps/*/icon.*) tools/gen_apps.py
+	@mkdir -p $(dir $@)
+	ARCTIAN_OBJ=$(RPI4_OBJ_DIR) python3 tools/gen_apps.py
+
+$(RPI4_APPS_REG_OBJ): $(RPI4_APPS_REG_C)
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/apps/%.o: desktop/apps/%/main.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -Dapp_entry=app_$*_entry -c -o $@ $<
+
+$(RPI4_ELF): $(RPI4_OBJS) $(RPI4_DIR)/linker.ld
+	@mkdir -p $(dir $@)
+	$(AARCH64_LD) -nostdlib --no-warn-rwx-segments --wrap=lv_obj_send_event -T $(RPI4_DIR)/linker.ld -o $@ $(RPI4_OBJS) $(AARCH64_LIBGCC)
+
+$(RPI4_KERNEL): $(RPI4_ELF)
+	$(AARCH64_OBJCOPY) -O binary $< $@
+
+rpi4: $(RPI4_KERNEL)
+
+$(RPI4_IMG): $(RPI4_KERNEL) boot/rpi4/config.txt tools/mk_rpi4_img.py \
+             boot/rpi4/firmware/start4.elf boot/rpi4/firmware/fixup4.dat \
+             boot/rpi4/firmware/bcm2711-rpi-4-b.dtb \
+             $(wildcard boot/rpi4/firmware/brcm/*)
+	python3 tools/mk_rpi4_img.py \
+	    --kernel $(RPI4_KERNEL) \
+	    --config boot/rpi4/config.txt \
+	    --fw-dir boot/rpi4/firmware \
+	    --out $@
+
+rpi4-img: $(RPI4_IMG)
+
+qemu-rpi4: $(RPI4_KERNEL)
+	qemu-system-aarch64 -M raspi4b -kernel $(RPI4_KERNEL) -serial stdio
+
 
 

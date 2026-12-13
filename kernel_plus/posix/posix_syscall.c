@@ -7,6 +7,7 @@
 #include "percpu.h"
 #include "percpu_gdt.h"
 #include "serial.h"
+#include "version.h"
 #include <string.h>
 
 #define MSR_EFER           0xC0000080u
@@ -579,7 +580,7 @@ void posix_syscall_dispatch(posix_regs_t *regs) {
         strcpy(u.sys,  "Arctian");
         strcpy(u.node, "arctian");
         strcpy(u.rel,  "1.0.0");
-        strcpy(u.ver,  "Arctian OS 1.0");
+        strcpy(u.ver,  "Arctian OS " ARCTIAN_VERSION_STR);
         strcpy(u.mach, "x86_64");
         ret = posix_ucopy_out(a1, &u, sizeof(u));
         break;

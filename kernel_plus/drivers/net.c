@@ -317,7 +317,9 @@ void net_init(void) {
         kernel_debug("NET: Ag karti sürücüsü yüklenemedi!");
     }
     s_net_ready = true;
+#ifdef ARCTIAN_KERNEL_SELFTESTS
     net_v11_selftest();
+#endif
 }
 
 bool net_send_packet(const uint8_t *data, uint16_t length) {
@@ -449,6 +451,7 @@ bool net_link_up(void) {
     return false;
 }
 
+#ifdef ARCTIAN_KERNEL_SELFTESTS
 int net_v11_selftest(void) {
     bool rtl_ok = (rtl8169_selftest_layout() == 0);
     bool e1000_ok = (e1000_selftest_64bit() == 0);
@@ -477,3 +480,4 @@ int net_v11_selftest(void) {
                   pass ? "PASS" : "FAIL");
     return pass ? 0 : -1;
 }
+#endif

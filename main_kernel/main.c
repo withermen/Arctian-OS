@@ -114,9 +114,9 @@ void kernel_main(void) {
     vmm_init();
 #ifdef ARCTIAN_SELFTESTS
     vmm_selftest();
-#endif
     vmm_prot_selftest();
     vmm_mem_selftest();
+#endif
 
     gdt_init();
     syscall_init();

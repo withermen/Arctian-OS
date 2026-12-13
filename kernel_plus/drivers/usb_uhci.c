@@ -335,6 +335,8 @@ static int uhci_enum_port(int port) {
             dev.class_code = cbuf[off + 5];
             dev.subclass = cbuf[off + 6];
             dev.protocol = cbuf[off + 7];
+        } else if (btype == USB_DESC_HID && off + 9 <= total && cbuf[off + 6] == USB_DESC_REPORT) {
+            dev.hid_report_desc_len = (uint16_t)cbuf[off + 7] | ((uint16_t)cbuf[off + 8] << 8);
         } else if (btype == USB_DESC_ENDPOINT && off + 7 <= total &&
                    cur_ep < USB_MAX_ENDPOINTS) {
             usb_endpoint_descriptor_t *ep = &dev.endpoints[cur_ep];
@@ -435,6 +437,12 @@ static int uhci_interrupt_in(usb_device_t *dev, int len, uint8_t *buf) {
 int uhci_poll_keyboard(usb_device_t *dev, uint8_t *buf) {
     if (!dev || !dev->is_keyboard) return -1;
     return uhci_interrupt_in(dev, 8, buf);
+}
+
+int uhci_poll_mouse_report(usb_device_t *dev, uint8_t *buf, int max_len) {
+    if (!dev || !dev->is_mouse || !buf || max_len <= 0) return -1;
+    int req_len = (max_len > 64) ? 64 : max_len;
+    return uhci_interrupt_in(dev, req_len, buf);
 }
 
 int uhci_poll_mouse(usb_device_t *dev, uint8_t *buf) {

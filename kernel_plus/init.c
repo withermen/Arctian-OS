@@ -1106,7 +1106,9 @@ void kernel_plus_main(void *arg) {
     if (gui) bootanim_advance(15);
     LOG("[kp] keyboard...");
     keyboard_init();
+#ifdef ARCTIAN_KERNEL_SELFTESTS
     keyboard_v11_selftest();
+#endif
     if (gui) bootanim_advance(15);
     LOG("[kp] usb...");
     usb_init();
@@ -1140,8 +1142,10 @@ void kernel_plus_main(void *arg) {
     ipv4_config_dhcp();   /* IP yapilandirmasi (gercek DHCP, olmazsa slirp) */
     ipv6_send_rs();
     if (gui) bootanim_advance(100);
+#ifdef ARCTIAN_KERNEL_SELFTESTS
     ipv4_frag_selftest(); /* parca birlestirme/parcalama sinavi (madde 70) */
     ipv6_selftest();
+#endif
 #ifdef ARCTIAN_NET_SELFTEST
     net_selftest();
 #endif

@@ -981,6 +981,7 @@ int audio_stream_active(void) {
     return act;
 }
 
+#ifdef ARCTIAN_KERNEL_SELFTESTS
 int audio_power_v11_selftest(void) {
     /* 1. VirtIO-Sound PCM int16 software volume scaling (overflow/clip-safe) */
     static const int16_t s_in[4] = { 10000, -10000, 32767, -32768 };
@@ -1058,6 +1059,7 @@ int audio_power_v11_selftest(void) {
                   all_ok ? "PASS" : "FAIL");
     return all_ok ? 0 : -1;
 }
+#endif
 
 int audio_init(void) {
     s_ready = 0;
@@ -1096,6 +1098,8 @@ int audio_init(void) {
     audio_set_volume(s_volume);
     serial_printf("[audio] backend=%s\n", audio_backend_name());
     kernel_debug("AUDIO: hazir backend=%s", audio_backend_name());
+#ifdef ARCTIAN_KERNEL_SELFTESTS
     audio_power_v11_selftest();
+#endif
     return 0;
 }

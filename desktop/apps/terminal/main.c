@@ -4,7 +4,6 @@
 #include "libwolf_doc_pdf.h"
 #include "lv_port.h"
 #include "adl_wolf.h"
-#include "wolf_engine.h"
 #include "version.h"        /* surum: version.json -> ARCTIAN_VERSION */
 #include "miniz.h"
 #include <stdint.h>
@@ -463,7 +462,11 @@ static void proc_demo_worker(void *arg) {
     asi_t *a = g_proc_asi;
     if (a && a->console && a->console->printf && a->proc)
         a->console->printf("[term/proc] isci-%d calisti (pid=%d)\n", id, a->proc->getpid());
+#ifdef __x86_64__
     for (volatile int i = 0; i < 400000; i++) __asm__ volatile("pause");
+#elif defined(__aarch64__)
+    for (volatile int i = 0; i < 400000; i++) __asm__ volatile("yield");
+#endif
     if (a && a->proc) a->proc->exit(id * 3);
 }
 
@@ -958,8 +961,8 @@ static void cmd_capstest(void) {
         cstr_copy(old_title, sizeof(old_title), oti[0] ? oti : "Terminal");
 
         consent_set_hook(cap_hook);
-        perm_dec_drop("dpk:caps-kapi");
-        subj_open("dpk:caps-kapi", "Kapi Testi", 0, "C:/apps/caps-kapi.dpk");
+        perm_dec_drop("wlf:caps-kapi");
+        subj_open("wlf:caps-kapi", "Kapi Testi", 0, "C:/apps/caps-kapi.wlf");
 
         s_cap_hook_mode = PERM_DENY;
         perm_dispatch_begin();
@@ -975,7 +978,7 @@ static void cmd_capstest(void) {
         if (h2) fs_allowed = (fs->write(h2, "x", 1) == 0);
         perm_dispatch_end();
         fs->remove("caps_allowed.tmp");
-        perm_dec_drop("dpk:caps-kapi");
+        perm_dec_drop("wlf:caps-kapi");
 
         consent_set_hook(0);
         subj_open(old_id, old_title, 1, "");
@@ -1008,9 +1011,9 @@ static void cmd_onaytest(const char *arg) {
     cstr_copy(old_id, sizeof(old_id), oid[0] ? oid : "gomulu:terminal");
     cstr_copy(old_title, sizeof(old_title), oti[0] ? oti : "Terminal");
 
-    perm_dec_drop("dpk:onay-demo");
+    perm_dec_drop("wlf:onay-demo");
     consent_set_hook(0);
-    subj_open("dpk:onay-demo", "Ornek Uygulama", 0, "C:/apps/onay-demo.dpk");
+    subj_open("wlf:onay-demo", "Ornek Uygulama", 0, "C:/apps/onay-demo.wlf");
 
     term_puts("Kutulu uygulama su yola yazmak istiyor: ");
     term_puts(dir);
@@ -1033,7 +1036,7 @@ static void cmd_onaytest(const char *arg) {
         if (err == SANDBOX_EPERM) term_puts(" (SANDBOX_EPERM)");
         term_putc('\n');
     }
-    perm_dec_drop("dpk:onay-demo");
+    perm_dec_drop("wlf:onay-demo");
     subj_open(old_id, old_title, 1, "");
 }
 
@@ -1410,12 +1413,12 @@ static void cmd_pkg_install(const char *id) {
 }
 
 /* 0.6: pkg install <yol|url> — magaza dizinini atlayip dogrudan kurar.
- * Yerel dosya (C:/indirilenler/x.dpk) ya da tam URL kabul edilir. Boylece
+ * Yerel dosya (C:/indirilenler/x.wlf) ya da tam URL kabul edilir. Boylece
  * cevrimdisi kurulum ve test mumkun olur. */
 static void cmd_pkg_install_direct(const char *src) {
     if (!arctian_store || !arctian_store->install) { term_puts("Magaza yok\n"); return; }
     static uint8_t *buf;
-    const uint32_t cap = DPK_MAX_PACKAGE;
+    const uint32_t cap = 1024u * 1024u;
     if (!buf) buf = (uint8_t *)g_asi->mem->alloc(cap);
     if (!buf) { term_puts("Bellek yetersiz\n"); return; }
 
@@ -1445,7 +1448,7 @@ static void cmd_pkg_install_direct(const char *src) {
     }
 }
 
-/* pkg pull <host> <port> <yol> — URL yazmadan .dpk indirip kurar.
+/* pkg pull <host> <port> <yol> — URL yazmadan .wlf indirip kurar.
  * ":" ve "/" karakterleri klavye duzenine gore sorun cikarabildigi icin
  * parcalardan URL kurulur (wf pull ile ayni yaklasim). */
 static void cmd_pkg_pull(const char *args) {
@@ -1464,7 +1467,7 @@ static void cmd_pkg_pull(const char *args) {
     path[n] = 0;
     if (!host[0] || !port[0] || !path[0]) {
         term_puts("Kullanim: pkg pull <host> <port> <yol>\n");
-        term_puts("  ornek: pkg pull 10.0.2.2 8098 kronometre.dpk\n");
+        term_puts("  ornek: pkg pull 10.0.2.2 8098 kronometre.wlf\n");
         return;
     }
     char url[300];
@@ -1516,11 +1519,11 @@ static void cmd_pkg(const char *arg) {
         if (starts_with(id, "http://") || starts_with(id, "https://") ||
             starts_with(id, "C:/") || starts_with(id, "D:/") ||
             starts_with(id, "/") || slen(id) > 4) {
-            int has_dpk = 0;
+            int has_wlf = 0;
             for (int i = 0; id[i]; i++)
-                if (id[i] == '.' && id[i + 1] == 'd' && id[i + 2] == 'p' &&
-                    id[i + 3] == 'k') has_dpk = 1;
-            if (has_dpk) { cmd_pkg_install_direct(id); return; }
+                if (id[i] == '.' && id[i + 1] == 'w' && id[i + 2] == 'l' &&
+                    id[i + 3] == 'f') has_wlf = 1;
+            if (has_wlf) { cmd_pkg_install_direct(id); return; }
         }
         cmd_pkg_install(id);
         return;
@@ -1962,6 +1965,8 @@ static void wf_help(void) {
     term_puts("  wf list                kurulu .wlf uygulamalari (rol/handles)\n");
     term_puts("  wf run <ad|dosya> [dosya]  calistir (rol neyse o)\n");
     term_puts("  wf install <ad|yol|url>  .wlf kur (ad katalogdan indirilir)\n");
+    term_puts("  wf catalog             katalogdaki paketleri listele\n");
+    term_puts("  wf search <metin>      katalogda paket ara\n");
     term_puts("  wf pull <host> <port> <yol>  URL yazmadan indir\n");
     term_puts("  wf store [host port katalog]  wf install katalog adresi\n");
     term_puts("  wf remove <ad>         kaldir\n");
@@ -2110,11 +2115,15 @@ static void wf_info(const char *path) {
     const wlf_header_t *h = 0;
     int v = wlf_validate(pkg, len, &h);
     if (v != 0) {
-        term_puts("Gecersiz .wlf (kod ");
-        int k = -v;
-        if (k >= 10) term_putc((char)('0' + (k / 10) % 10));
-        term_putc((char)('0' + k % 10));
-        term_puts(")\n");
+        if (v == -15) {
+            term_puts("Paket mimarisi uyumsuz (beklenen: " ARCTIAN_ARCH_NAME ")\n");
+        } else {
+            term_puts("Gecersiz .wlf (kod ");
+            int k = -v;
+            if (k >= 10) term_putc((char)('0' + (k / 10) % 10));
+            term_putc((char)('0' + k % 10));
+            term_puts(")\n");
+        }
         if (own) g_asi->mem->free(pkg);
         return;
     }
@@ -2473,6 +2482,15 @@ static void cmd_wf(const char *arg) {
     if (starts_with(arg, "new ")) { wf_new(arg + 4); return; }
     if (starts_with(arg, "build ")) { wf_build(arg + 6); return; }
     if (starts_with(arg, "install ")) { wf_install(arg + 8); return; }
+    if (str_eq(arg, "catalog")) { wlf_catalog_query(0, term_bridge_puts); return; }
+    if (starts_with(arg, "search ")) {
+        const char *q = arg + 7;
+        while (*q == ' ') q++;
+        if (!q[0]) { term_puts("Kullanim: wf search <metin>\n"); return; }
+        wlf_catalog_query(q, term_bridge_puts);
+        return;
+    }
+    if (str_eq(arg, "search")) { term_puts("Kullanim: wf search <metin>\n"); return; }
     if (starts_with(arg, "pull ")) { wf_pull(arg + 5); return; }
     if (starts_with(arg, "store")) { wf_store(arg + 5); return; }
     if (starts_with(arg, "remove ")) {
@@ -2494,72 +2512,6 @@ static void cmd_editor(const char *arg) {
     path_resolve(p, sizeof(p), arg);
     arctian_shell_editor(p);
     term_puts("Duzenleyici acildi: "); term_puts(p); term_putc('\n');
-}
-
-static int g_wolf_inited;
-
-static void wolf_print_cb(const char *s, unsigned len) {
-    for (unsigned i = 0; i < len; i++) term_putc(s[i]);
-}
-
-static void cmd_wolf(const char *arg) {
-    if (!g_wolf_inited) { wolf_engine_set_print(wolf_print_cb); g_wolf_inited = 1; }
-    while (*arg == ' ') arg++;
-    if (!arg[0]) {
-        term_puts("Wolf Engine JavaScript motoru\n");
-        term_puts("  wolf run <dosya.js>   dosyayi calistir\n");
-        term_puts("  wolf -e \"kod\"         kodu calistir\n");
-        term_puts("  wolf reset            motoru sifirla\n");
-    term_puts("  wolfdok               libWolf_dokuman.pdf olustur\n");
-        return;
-    }
-    if (str_eq(arg, "reset")) { wolf_engine_reset(); term_puts("Motor sifirlandi\n"); return; }
-    if (starts_with(arg, "run")) {
-        const char *f = arg + 3;
-        while (*f == ' ') f++;
-        if (!f[0]) { term_puts("Kullanim: wolf run <dosya.js>\n"); return; }
-        char p[176];
-        path_resolve(p, sizeof(p), f);
-        static char src[32768];
-        uint32_t n = (g_asi && g_asi->fs && g_asi->fs->read_path) ? g_asi->fs->read_path(p, src, sizeof(src) - 1) : 0;
-        if (!n) { term_puts("Dosya okunamadi: "); term_puts(p); term_putc('\n'); return; }
-        src[n] = 0;
-        char out[512];
-        out[0] = 0;
-        wolf_engine_reset();
-        int r = wolf_engine_eval(src, n, out, sizeof(out));
-        if (out[0]) {
-            term_puts(out);
-            if (out[slen(out) - 1] != '\n') term_putc('\n');
-        } else if (r != 0) {
-            term_puts("Calistirma hatasi\n");
-        }
-        return;
-    }
-    if (starts_with(arg, "-e")) {
-        const char *code = arg + 2;
-        while (*code == ' ') code++;
-        int L = slen(code);
-        if (L >= 2 && ((code[0] == '"' && code[L - 1] == '"') || (code[0] == '\'' && code[L - 1] == '\''))) {
-            code++;
-            L -= 2;
-        }
-        static char cbuf[8192];
-        int k = 0;
-        for (; k < L && k < (int)sizeof(cbuf) - 1; k++) cbuf[k] = code[k];
-        cbuf[k] = 0;
-        char out[512];
-        out[0] = 0;
-        int r = wolf_engine_eval(cbuf, (uint32_t)k, out, sizeof(out));
-        if (out[0]) {
-            term_puts(out);
-            if (out[slen(out) - 1] != '\n') term_putc('\n');
-        } else if (r != 0) {
-            term_puts("Calistirma hatasi\n");
-        }
-        return;
-    }
-    term_puts("Kullanim: wolf run <dosya.js> | wolf -e \"kod\" | wolf reset\n");
 }
 
 static void term_exec(asi_t *asi, const char *cmd);
@@ -3319,8 +3271,6 @@ static void term_exec(asi_t *asi, const char *cmd) {
         term_puts("  pwd                  gecerli klasor\n");
         term_puts("  mkdir <klasor>       klasor olustur\n");
         term_puts("  editor <dosya>       metin duzenleyici ac\n");
-        term_puts("  wolf run <dosya.js>  JavaScript calistir\n");
-        term_puts("  wolf -e \"kod\"         JavaScript kodu calistir\n");
         term_puts("  pkg [list]           kurulu paketler\n");
         term_puts("  pkg install <id>     paket kur (ag)\n");
         term_puts("  pkg remove <id>      paket kaldir\n");
@@ -3525,8 +3475,6 @@ static void term_exec(asi_t *asi, const char *cmd) {
         cmd_mkdir(arg);
     } else if (str_eq(name, "editor") || str_eq(name, "edit") || str_eq(name, "nano")) {
         cmd_editor(arg);
-    } else if (str_eq(name, "wolf")) {
-        cmd_wolf(arg);
     } else if (str_eq(name, "wolfdok") || str_eq(name, "dok") || str_eq(name, "dokuman")) {
         cmd_wolfdok(arg);
     } else if (str_eq(name, "wf")) {
@@ -3750,7 +3698,7 @@ static const char *const k_cmds[] = {
     "help","clear","apps","run","close","ps","proc","proctest","wait","reap",
     "labtest","capstest","permtest","socktest","shelltest","grep","wc","head",
     "sort","tee","env","set","unset","history","fsck","threads","wallpaper",
-    "ls","cat","rm","mv","cp","find","du","tree","stat","zip","unzip","touch","trash","cd","pwd","mkdir","editor","wolf","wf","wolfdok","theme","pkg",
+    "ls","cat","rm","mv","cp","find","du","tree","stat","zip","unzip","touch","trash","cd","pwd","mkdir","editor","wf","wolfdok","theme","pkg",
     "date","sysinfo","mem","whoami","users","adduser","passwd","kilit","ip",
     "dns","curl","bgfetch","update","ntp","print","jobs","lp","dmesg","syslog",
     "copy","paste","clip","notify","safemode","reboot","shutdown", 0

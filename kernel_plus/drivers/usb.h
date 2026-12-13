@@ -178,6 +178,34 @@ typedef struct {
 } usb_hid_descriptor_t;
 
 typedef struct {
+    bool     valid;
+    bool     has_report_id;
+    uint8_t  mouse_report_id;
+    uint16_t report_byte_len;
+
+    bool     has_buttons;
+    uint16_t btn_bit_off;
+    uint8_t  btn_bit_width;
+
+    bool     has_x;
+    bool     x_is_rel;
+    bool     x_is_signed;
+    uint16_t x_bit_off;
+    uint8_t  x_bit_width;
+
+    bool     has_y;
+    bool     y_is_rel;
+    bool     y_is_signed;
+    uint16_t y_bit_off;
+    uint8_t  y_bit_width;
+
+    bool     has_wheel;
+    bool     wheel_is_signed;
+    uint16_t wheel_bit_off;
+    uint8_t  wheel_bit_width;
+} usb_hid_mouse_layout_t;
+
+typedef struct {
     uint8_t address;
     uint8_t speed;
     uint8_t state;
@@ -195,6 +223,10 @@ typedef struct {
     int controller_port;    /* Port number on the controller */
     uint8_t interface_num;  /* Active interface number */
     bool msd_registered;    /* True if already registered in blockdev */
+    uint16_t hid_report_desc_len;
+    bool hid_use_report_protocol;
+    uint8_t hid_prev_buttons;
+    usb_hid_mouse_layout_t hid_mouse;
 } usb_device_t;
 #pragma pack(pop)
 
@@ -213,8 +245,10 @@ int ehci_init(usb_controller_t *ctrl);
 int ehci_control_transfer(usb_device_t *dev, usb_setup_packet_t *setup, uint8_t *data, int dir);
 int ehci_poll_keyboard(usb_device_t *dev, uint8_t *buf);
 int ehci_poll_mouse(usb_device_t *dev, uint8_t *buf);
+int ehci_poll_mouse_report(usb_device_t *dev, uint8_t *buf, int max_len);
 int uhci_poll_keyboard(usb_device_t *dev, uint8_t *buf);
 int uhci_poll_mouse(usb_device_t *dev, uint8_t *buf);
+int uhci_poll_mouse_report(usb_device_t *dev, uint8_t *buf, int max_len);
 
 /* xHCI */
 int xhci_init(usb_controller_t *ctrl);
@@ -222,6 +256,7 @@ int xhci_control_transfer(usb_device_t *dev, usb_setup_packet_t *setup, uint8_t 
 int xhci_bulk_transfer(usb_device_t *dev, int ep_addr, void *data, int len, int dir);
 int xhci_poll_keyboard(usb_device_t *dev, uint8_t *buf);
 int xhci_poll_mouse(usb_device_t *dev, uint8_t *buf);
+int xhci_poll_mouse_report(usb_device_t *dev, uint8_t *buf, int max_len, int *actual_len_out);
 int xhci_poll_hotplug(void);
 
 /* UHCI */

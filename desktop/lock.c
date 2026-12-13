@@ -1189,7 +1189,12 @@ void disk_unlock_run(asi_t *asi) {
             if (lv_port_take_dirty(&dx, &dy, &dw, &dh) && dw > 0 && dh > 0)
                 asi->gfx->present_rect(dx, dy, dw, dh);
         }
+#ifdef __x86_64__
         asm volatile("hlt");
+#elif defined(__aarch64__)
+        if (A && A->time && A->time->sleep_ms) A->time->sleep_ms(1);
+        else __asm__ volatile("yield");
+#endif
     }
 
     if (kp && lv_indev_get_group(kp) == s_group) lv_indev_set_group(kp, 0);
@@ -1275,7 +1280,12 @@ void lock_screen_run(asi_t *asi) {
                 if (lv_port_take_dirty(&dx, &dy, &dw, &dh) && dw > 0 && dh > 0)
                     asi->gfx->present_rect(dx, dy, dw, dh);
             }
+#ifdef __x86_64__
             asm volatile("hlt");
+#elif defined(__aarch64__)
+            if (A && A->time && A->time->sleep_ms) A->time->sleep_ms(1);
+            else __asm__ volatile("yield");
+#endif
         }
     }
 

@@ -1,7 +1,17 @@
 # Sürüm kayıtları
 
-Sürüm numarasının tek kaynağı [`version.json`](version.json)'dur; Makefile derleme
-anında okuyup `ARCTIAN_VERSION` olarak gömer.
+Sürüm numarasının tek kaynağı [`version.json`](version.json)'dur; `Makefile` derleme
+anında okuyup `ARCTIAN_VERSION_STR` olarak gömer.
+
+## 1.5.0 — Modüler `lib/` Yapısı, Arayüzsüz `Arctian-core` Ayrımı & Depo Hijyeni
+
+- **Modüler `lib/` Yeniden Yapılanması (`lib/{core,drivers,storage,fs,gfx,crypto,wolf}/`):** Ortak çekirdek ve kütüphane kaynakları sorumluluk alanlarına göre 7 alt modüle ayrıldı (`core`, `drivers`, `storage`, `fs`, `gfx`, `crypto`, `wolf`).
+- **Arayüzsüz `Arctian-core` Çekirdek Ayrımı:** Çekirdek katmanı (`CORE_INCLUDES`, `main_kernel/`, `kernel_plus/`) LVGL ve masaüstü kabuğundan ayrıldı; headless `core_shell` desteği ve bağımsız [`Arctian-core`](https://github.com/withermen/Arctian-core) çekirdek hattı oluşturuldu.
+- **Ölü Kod & Test Temizliği:** Kullanılmayan `wolf_engine` yer tutucusu, eski `.dpk` kalıntıları ve normal açılışta koşan koşulsuz öz-testler temizlendi (çekirdek öz-testleri `SELFTEST=1` ile isteğe bağlı çalışır).
+- **Temiz Checkout Derleme & CI Düzeltmeleri:** `.gitignore` içindeki `tools/*` engeli kaldırılarak gerçek derleme/CI/yayın betikleri (`gen_apps.py`, `build_office.sh`, `make_update.py`, `sig_keygen.py`, `arctianpack.py`, `bin2c.py`, `html2wlf.py`, `build-release.sh`) izlemeye alındı (`tools/keys/*.txt` gizli kalır); kullanılmayan `tools/rust_compile_stub.sh` ve önceden derlenmiş `sdk/` `.a`/`.wlf` çıktıları depodan çıkarıldı; `build.bat` çok satırlı `version.json` ayrıştırması PowerShell `ConvertFrom-Json` ile düzeltildi.
+- **Yaklaşan Sürümler (Roadmap):**
+  - **`v1.5.1`:** **Raspberry Pi 4 (BCM2711)** için **ARM64 (AArch64)** portu (ARM64 önyükleme, UART/GIC/MMU/SDHCI/USB/framebuffer).
+  - **`v2.0`:** `Arctian-core` çekirdeğinin **Roca** (`.rca`) programlama diline geçişi ve yeni Firefox sürümü.
 
 ## 1.4.2 — `html2wlf`, Firefox ISO Kurulumu, Gömülü WebView API & AFS SMP Kilidi
 
@@ -177,9 +187,9 @@ Güncel 1.1 durum özeti: [docs/1.0-durum.md](docs/1.0-durum.md).
 **Günlük Uygulamalar, ZIP, ISO'ya Hazır Ofis & WebKit 1.1 (`desktop/apps/*`, `lib/`, `sdk/`)**
 
 - **Yeni ve güncellenmiş yerleşik uygulamalar:** Kaydet/Geri Al/Bul-Değiştir destekli `metin`;
-  [`lib/imgdec.h`](lib/imgdec.h) ile PNG/JPEG/GIF/BMP + yakınlaştırma/döndürmeli `foto`;
+  `imgdec.h` ile PNG/JPEG/GIF/BMP + yakınlaştırma/döndürmeli `foto`;
   WAV/MP3/OGG/FLAC + ses/sarma/duraklatmalı `medya`; yeni **Hesap Makinesi** (`hesap`) ve
-  **Saat/Kronometre/Zamanlayıcı** (`saat`); [`lib/miniz.h`](lib/miniz.h) PKZIP sıkıştır/çıkar
+  **Saat/Kronometre/Zamanlayıcı** (`saat`); `miniz.h` PKZIP sıkıştır/çıkar
   destekli responsive Dosya Yöneticisi ve Terminal; çalışan aramalı & kullanıcı hesaplı Ayarlar;
   gerçek Performans sekmeli Görev Yöneticisi; `C:/etc/calendar.txt` kalıcı etkinlikli Takvim;
   özgün yola geri yükleyen Çöp Kovası; birleşik HTTPS + çevrimdışı DuckStore.
@@ -301,7 +311,7 @@ Güncel 1.0 durum özeti: [docs/1.0-durum.md](docs/1.0-durum.md).
   yer tutucu ABI stub'a indirildi); `tools/sig_keygen.py` (`secrets.SystemRandom`) ile RSA-2048
   anahtar çifti yenilendi.
 
-## 0.9 — UEFI iskeleti, DPI ölçekleme ve SMP
+## 0.9 — UEFI iskeleti, DPI ölçekleme, SMP, açılış animasyonu ve AX201 ürün yazılımı
 
 Bu bölüm 0.9 dalgasında tamamlanan altyapıyı toplar. Güncel 1.0 hazırlık durumu için
 [docs/1.0-durum.md](docs/1.0-durum.md).
@@ -338,8 +348,6 @@ Bu bölüm 0.9 dalgasında tamamlanan altyapıyı toplar. Güncel 1.0 hazırlık
   per-CPU GDT/TSS ve IDT devri. QEMU `-smp 4` altında 3/3 AP çevrimiçi.
 - `tests/smp/run.sh`: derleme, trampoline boyut/sembol kontrolü ve QEMU `-smp 4`
   çalıştırmasında `AP online=` satırının doğrulanması.
-
-## 0.9 — Açılış animasyonu ve AX201 ürün yazılımı
 
 **Açılış animasyonu**
 

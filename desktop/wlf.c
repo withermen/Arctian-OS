@@ -16,9 +16,10 @@
 #include "dsk.h"
 
 
-/* ---- Seri tanilama (COM1) ----
+/* ---- Seri tanilama (COM1 / console) ----
  * .wlf kurulum/calistirma sonuclari seri porta yazilir; boylece sorun
  * gorsel okumaya gerek kalmadan teshis edilebilir. Kisa ve seyrektir. */
+#ifdef __x86_64__
 static inline void wlf_outb(uint16_t port, uint8_t v) {
     __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(port));
 }
@@ -31,13 +32,21 @@ static void wlf_puts(const char *s) {
         wlf_outb(0x3F8, (uint8_t)*s);
     }
 }
+#else
+static void wlf_puts(const char *s) {
+    if (g_asi && g_asi->console && g_asi->console->puts && s)
+        g_asi->console->puts(s);
+}
+#endif
 static void wlf_puti(int v) {
-    char b[12]; int n = 0, k = 0;
+    char b[12]; int n = 0;
     if (v < 0) { wlf_puts("-"); v = -v; }
     if (!v) b[n++] = '0';
     while (v && n < 12) { b[n++] = (char)('0' + v % 10); v /= 10; }
-    while (n) { char c = b[--n]; while (!(wlf_inb(0x3FD) & 0x20)) { } wlf_outb(0x3F8, (uint8_t)c); }
-    (void)k;
+    while (n) {
+        char ch[2] = { b[--n], 0 };
+        wlf_puts(ch);
+    }
 }
 /* Terminalden gelen ham komutu seri porta yazar (teshis). */
 void wlf_diag(const char *tag, const char *s) {
@@ -236,6 +245,11 @@ int wlf_validate(const uint8_t *buf, uint32_t size, const wlf_header_t **out) {
         const uint8_t *pl_hdr = buf + h->payload_off;
         if (pl_hdr[0] != 0x7Fu || pl_hdr[1] != 'E' ||
             pl_hdr[2] != 'L'  || pl_hdr[3] != 'F' || pl_hdr[4] != 2u) return -11;
+        uint16_t e_machine = rd16(pl_hdr + 18);
+        if (e_machine != ARCTIAN_ELF_MACHINE) {
+            WLF_DBG("arch-uyumsuz", h->name, (int)e_machine);
+            return -15;
+        }
     } else if (h->kind == WLF_KIND_NATIVE) {
         if (h->load_addr < WLF_BASE) return -9;
         if ((uint64_t)h->load_addr + h->image_size + h->bss_size >
@@ -504,7 +518,7 @@ int wlf_install_file(const char *path, char *err, int cap) {
     int v = wlf_validate(buf, len, &h);
     if (v != 0) {
         if (own) g_asi->mem->free(buf);
-        bin_copy(err, cap, "Gecersiz .wlf (kod -1)");
+        bin_copy(err, cap, v == -15 ? "Paket mimarisi uyumsuz" : "Gecersiz .wlf (kod -1)");
         return -1;
     }
     if (wlf_write_app(h->name, buf, len) != 0) {
@@ -560,7 +574,7 @@ int wlf_install_url(const char *url, char *err, int cap) {
     if (v != 0) {
         g_asi->mem->free(buf);
         WLF_DBG("url-dogrula", url, v);
-        bin_copy(err, cap, "Indirilen dosya gecerli .wlf degil");
+        bin_copy(err, cap, v == -15 ? "Paket mimarisi uyumsuz" : "Indirilen dosya gecerli .wlf degil");
         return -1;
     }
     if (wlf_write_app(h->name, buf, len) != 0) {
@@ -619,6 +633,339 @@ static int wlf_cfg_line(const char *path, char *out, int cap) {
     return -1;
 }
 
+static char wlf_ch_low(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+}
+
+static int wlf_str_eq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    int i = 0;
+    for (; a[i] && b[i]; i++) {
+        if (wlf_ch_low(a[i]) != wlf_ch_low(b[i])) return 0;
+    }
+    return a[i] == b[i];
+}
+
+static int wlf_key_is(const char *k, int klen, const char *want) {
+    int i = 0;
+    for (; want[i]; i++) {
+        if (i >= klen) return 0;
+        if (wlf_ch_low(k[i]) != want[i]) return 0;
+    }
+    return i == klen;
+}
+
+static int wlf_has_ci(const char *hay, const char *needle) {
+    if (!needle || !needle[0]) return 1;
+    if (!hay) return 0;
+    for (; *hay; hay++) {
+        const char *h = hay, *n = needle;
+        while (*h && *n && wlf_ch_low(*h) == wlf_ch_low(*n)) { h++; n++; }
+        if (!*n) return 1;
+    }
+    return 0;
+}
+
+#if defined(__aarch64__)
+static int wlf_ends_ci(const char *s, const char *sfx) {
+    int sl = slen2(s), xl = slen2(sfx);
+    if (sl < xl) return 0;
+    return wlf_str_eq_ci(s + (sl - xl), sfx);
+}
+#endif
+
+static int wlf_hex_nib(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void wlf_pct_dec(char *dst, int cap, const char *src, int len) {
+    int o = 0;
+    for (int i = 0; i < len && o < cap - 1; i++) {
+        char c = src[i];
+        if (c == '%' && i + 2 < len) {
+            int hi = wlf_hex_nib(src[i + 1]), lo = wlf_hex_nib(src[i + 2]);
+            if (hi >= 0 && lo >= 0) { dst[o++] = (char)((hi << 4) | lo); i += 2; continue; }
+        }
+        dst[o++] = c;
+    }
+    dst[o] = 0;
+}
+
+static void wlf_str_cat(char *dst, int cap, const char *src) {
+    int i = slen2(dst), j = 0;
+    if (cap <= 0 || !src) return;
+    for (; src[j] && i < cap - 1; i++, j++) dst[i] = src[j];
+    dst[i] = 0;
+}
+
+static int wlf_arch_ok(const char *arch) {
+    if (!arch || !arch[0]) return 1;
+    if (wlf_str_eq_ci(arch, "any")) return 1;
+    if (wlf_str_eq_ci(arch, ARCTIAN_ARCH_NAME)) return 1;
+#if defined(__aarch64__)
+    if (wlf_str_eq_ci(arch, "arm64")) return 1;
+#else
+    if (wlf_str_eq_ci(arch, "amd64")) return 1;
+#endif
+    return 0;
+}
+
+static void wlf_cat_base_dir(const char *cat_url, char *out, int cap) {
+    bin_copy(out, cap, cat_url);
+    int last_sl = -1;
+    for (int i = 0; out[i]; i++) {
+        if (out[i] == '/' && i > 8) last_sl = i;
+    }
+    if (last_sl > 8) {
+        out[last_sl + 1] = 0;
+    } else {
+        int n = slen2(out);
+        if (n > 0 && out[n - 1] != '/') wlf_str_cat(out, cap, "/");
+    }
+}
+
+static void wlf_cat_origin(const char *cat_url, char *out, int cap) {
+    bin_copy(out, cap, cat_url);
+    int sl = 0;
+    for (int i = 0; out[i]; i++) {
+        if (out[i] == '/') {
+            sl++;
+            if (sl == 3) { out[i] = 0; return; }
+        }
+    }
+}
+
+static void wlf_make_full_url(const char *cat_url, const char *raw, char *out, int cap) {
+    if (!raw || !raw[0]) { out[0] = 0; return; }
+    int is_abs = 0;
+    if (slen2(raw) > 7 &&
+        wlf_ch_low(raw[0]) == 'h' && wlf_ch_low(raw[1]) == 't' &&
+        wlf_ch_low(raw[2]) == 't' && wlf_ch_low(raw[3]) == 'p') {
+        if (raw[4] == ':' && raw[5] == '/' && raw[6] == '/') is_abs = 1;
+        else if (wlf_ch_low(raw[4]) == 's' && raw[5] == ':' && raw[6] == '/' && raw[7] == '/') is_abs = 1;
+    }
+    if (is_abs) {
+        bin_copy(out, cap, raw);
+        return;
+    }
+    if (raw[0] == '/') wlf_cat_origin(cat_url, out, cap);
+    else wlf_cat_base_dir(cat_url, out, cap);
+    wlf_str_cat(out, cap, raw);
+}
+
+#if defined(__aarch64__)
+static void wlf_rewrite_aarch64_url(const char *url, char *out, int cap) {
+    if (!url || !url[0]) { out[0] = 0; return; }
+    if (wlf_ends_ci(url, "-aarch64.wlf") || wlf_ends_ci(url, "-arm64.wlf")) {
+        bin_copy(out, cap, url);
+        return;
+    }
+    if (wlf_ends_ci(url, ".wlf")) {
+        int n = slen2(url) - 4;
+        if (n >= cap) n = cap - 1;
+        for (int i = 0; i < n; i++) out[i] = url[i];
+        out[n] = 0;
+        wlf_str_cat(out, cap, "-aarch64.wlf");
+        return;
+    }
+    bin_copy(out, cap, url);
+}
+#endif
+
+static void wlf_resolve_entry_url(const char *id, const char *arch,
+                                  const char *pkg, const char *pkg_x64,
+                                  const char *pkg_arm64, const char *cat_url,
+                                  char *out, int cap) {
+#if defined(__aarch64__)
+    (void)pkg_x64;
+    if (pkg_arm64 && pkg_arm64[0]) {
+        wlf_make_full_url(cat_url, pkg_arm64, out, cap);
+        return;
+    }
+    if (pkg && pkg[0]) {
+        if (wlf_str_eq_ci(arch, "any")) {
+            wlf_make_full_url(cat_url, pkg, out, cap);
+            return;
+        }
+        char full[288];
+        wlf_make_full_url(cat_url, pkg, full, (int)sizeof(full));
+        wlf_rewrite_aarch64_url(full, out, cap);
+        return;
+    }
+    wlf_cat_base_dir(cat_url, out, cap);
+    wlf_str_cat(out, cap, id);
+    wlf_str_cat(out, cap, "-aarch64.wlf");
+#else
+    (void)arch;
+    (void)pkg_arm64;
+    if (pkg_x64 && pkg_x64[0]) {
+        wlf_make_full_url(cat_url, pkg_x64, out, cap);
+        return;
+    }
+    if (pkg && pkg[0]) {
+        wlf_make_full_url(cat_url, pkg, out, cap);
+        return;
+    }
+    wlf_cat_base_dir(cat_url, out, cap);
+    wlf_str_cat(out, cap, id);
+    wlf_str_cat(out, cap, ".wlf");
+#endif
+}
+
+typedef struct {
+    char id[WLF_NAME_LEN];
+    char title[WLF_TITLE_LEN];
+    char version[WLF_VER_LEN];
+    char category[WLF_CATEGORY_LEN];
+    char arch[16];
+    char pkg[288];
+    char pkg_x64[288];
+    char pkg_arm64[288];
+} wlf_cat_entry_t;
+
+static void wlf_zero(void *p, unsigned sz) {
+    uint8_t *b = (uint8_t *)p;
+    for (unsigned i = 0; i < sz; i++) b[i] = 0;
+}
+
+static void wlf_cat_set_field(wlf_cat_entry_t *e, const char *k, int klen,
+                              const char *val) {
+    if (wlf_key_is(k, klen, "id")) bin_copy(e->id, sizeof(e->id), val);
+    else if (wlf_key_is(k, klen, "title")) bin_copy(e->title, sizeof(e->title), val);
+    else if (wlf_key_is(k, klen, "version")) bin_copy(e->version, sizeof(e->version), val);
+    else if (wlf_key_is(k, klen, "category")) bin_copy(e->category, sizeof(e->category), val);
+    else if (wlf_key_is(k, klen, "arch")) bin_copy(e->arch, sizeof(e->arch), val);
+    else if (wlf_key_is(k, klen, "package")) bin_copy(e->pkg, sizeof(e->pkg), val);
+    else if (wlf_key_is(k, klen, "pkg_x86_64")) bin_copy(e->pkg_x64, sizeof(e->pkg_x64), val);
+    else if (wlf_key_is(k, klen, "pkg_aarch64") || wlf_key_is(k, klen, "pkg_arm64"))
+        bin_copy(e->pkg_arm64, sizeof(e->pkg_arm64), val);
+}
+
+static void wlf_cat_scan(const char *cat, uint32_t len,
+                         int (*on_entry)(const wlf_cat_entry_t *e, int is_dsf, void *ctx),
+                         void *ctx) {
+    int is_dsf = 0;
+    for (uint32_t i = 0; i + 4 <= len; i++) {
+        if ((i == 0 || cat[i - 1] == '\n' || cat[i - 1] == '\r') &&
+            cat[i] == '@' && cat[i + 1] == 'a' && cat[i + 2] == 'p' && cat[i + 3] == 'p') {
+            is_dsf = 1;
+            break;
+        }
+    }
+
+    wlf_cat_entry_t cur;
+    wlf_zero(&cur, sizeof(cur));
+    int has_cur = 0;
+    uint32_t i = 0;
+    while (i < len) {
+        uint32_t s = i;
+        while (i < len && cat[i] != '\n' && cat[i] != '\r') i++;
+        uint32_t e = i;
+        while (i < len && (cat[i] == '\n' || cat[i] == '\r')) i++;
+        while (s < e && (cat[s] == ' ' || cat[s] == '\t')) s++;
+        while (e > s && (cat[e - 1] == ' ' || cat[e - 1] == '\t')) e--;
+        if (e <= s || cat[s] == '#') continue;
+
+        if (is_dsf) {
+            if (e - s == 4 && cat[s] == '@' && cat[s + 1] == 'a' &&
+                cat[s + 2] == 'p' && cat[s + 3] == 'p') {
+                if (has_cur && cur.id[0]) {
+                    if (on_entry(&cur, 1, ctx) != 0) return;
+                }
+                wlf_zero(&cur, sizeof(cur));
+                has_cur = 1;
+                continue;
+            }
+            if (!has_cur) continue;
+            uint32_t q = s;
+            while (q < e && cat[q] != '=') q++;
+            if (q >= e) continue;
+            char val[288];
+            wlf_pct_dec(val, (int)sizeof(val), cat + q + 1, (int)(e - q - 1));
+            wlf_cat_set_field(&cur, cat + s, (int)(q - s), val);
+        } else {
+            uint32_t q = s;
+            while (q < e && cat[q] != '=') q++;
+            if (q <= s || q >= e) continue;
+            wlf_zero(&cur, sizeof(cur));
+
+            uint32_t dot = s;
+            while (dot < q && cat[dot] != '.') dot++;
+            int idlen = (int)(dot - s);
+            if (idlen <= 0) continue;
+            if (idlen >= (int)sizeof(cur.id)) idlen = (int)sizeof(cur.id) - 1;
+            for (int k = 0; k < idlen; k++) cur.id[k] = cat[s + (uint32_t)k];
+            cur.id[idlen] = 0;
+
+            char val[288];
+            int vlen = (int)(e - q - 1);
+            if (vlen >= (int)sizeof(val)) vlen = (int)sizeof(val) - 1;
+            for (int k = 0; k < vlen; k++) val[k] = cat[q + 1 + (uint32_t)k];
+            val[vlen] = 0;
+
+            if (dot < q) {
+                wlf_cat_set_field(&cur, cat + dot + 1, (int)(q - dot - 1), val);
+            } else {
+                bin_copy(cur.pkg, sizeof(cur.pkg), val);
+            }
+            if (on_entry(&cur, 0, ctx) != 0) return;
+        }
+    }
+    if (is_dsf && has_cur && cur.id[0]) (void)on_entry(&cur, 1, ctx);
+}
+
+static int wlf_fetch_catalog(char *cat_url, int url_cap, char **out_buf,
+                             uint32_t *out_len) {
+    bin_copy(cat_url, url_cap, WLF_CATALOG_URL);
+    if (wlf_cfg_line("C:/etc/store.cfg", cat_url, url_cap) != 0)
+        wlf_cfg_line("C:/etc/wfstore.txt", cat_url, url_cap);
+
+    static char *cat;                    /* kucuk dosya; tampon bir kez alinir */
+    const uint32_t CCAP = 32u * 1024u;
+    if (!cat) cat = (char *)g_asi->mem->alloc(CCAP);
+    if (!cat) return -2;
+
+    uint32_t len = 0;
+    if (g_asi->net->download(cat_url, cat, CCAP, &len) != 0 || len == 0) {
+        WLF_DBG("katalog-indir-fail", cat_url, 0);
+        return -1;
+    }
+    *out_buf = cat;
+    *out_len = len;
+    return 0;
+}
+
+typedef struct {
+    const char *name;
+    wlf_cat_entry_t best;
+    int found_compat;
+    int found_line;
+    int saw_incompat;
+} wlf_find_ctx_t;
+
+static int wlf_find_cb(const wlf_cat_entry_t *e, int is_dsf, void *ctx) {
+    wlf_find_ctx_t *f = (wlf_find_ctx_t *)ctx;
+    if (!wlf_str_eq_ci(e->id, f->name)) return 0;
+    if (is_dsf) {
+        if (wlf_arch_ok(e->arch)) {
+            f->best = *e;
+            f->found_compat = 1;
+            return 1;
+        }
+        f->saw_incompat = 1;
+        return 0;
+    }
+    f->found_line = 1;
+    if (e->arch[0]) bin_copy(f->best.arch, sizeof(f->best.arch), e->arch);
+    if (e->pkg[0]) bin_copy(f->best.pkg, sizeof(f->best.pkg), e->pkg);
+    if (e->pkg_x64[0]) bin_copy(f->best.pkg_x64, sizeof(f->best.pkg_x64), e->pkg_x64);
+    if (e->pkg_arm64[0]) bin_copy(f->best.pkg_arm64, sizeof(f->best.pkg_arm64), e->pkg_arm64);
+    return 0;
+}
+
 int wlf_install_name(const char *name, char *err, int cap) {
     if (!g_asi || !g_asi->net || !g_asi->net->download) {
         bin_copy(err, cap, "Ag servisi yok"); return -1;
@@ -626,70 +973,143 @@ int wlf_install_name(const char *name, char *err, int cap) {
     if (!name || !name[0]) { bin_copy(err, cap, "Ad bos"); return -1; }
 
     char cat_url[288];
-    bin_copy(cat_url, sizeof(cat_url), WLF_CATALOG_URL);
-    if (wlf_cfg_line("C:/etc/store.cfg", cat_url, (int)sizeof(cat_url)) != 0)
-        wlf_cfg_line("C:/etc/wfstore.txt", cat_url, (int)sizeof(cat_url));
-
-    static char *cat;                    /* kucuk dosya; tampon bir kez alinir */
-    const uint32_t CCAP = 32u * 1024u;
-    if (!cat) cat = (char *)g_asi->mem->alloc(CCAP);
-    if (!cat) { bin_copy(err, cap, "Bellek yetersiz"); return -1; }
-
+    char *cat = 0;
     uint32_t len = 0;
-    if (g_asi->net->download(cat_url, cat, CCAP, &len) != 0 || len == 0) {
-        WLF_DBG("katalog-indir-fail", cat_url, 0);
-        bin_copy(err, cap, "Katalog indirilemedi"); return -1;
-    }
+    int frc = wlf_fetch_catalog(cat_url, (int)sizeof(cat_url), &cat, &len);
+    if (frc == -2) { bin_copy(err, cap, "Bellek yetersiz"); return -1; }
 
-    int nl = 0; while (name[nl]) nl++;
     char url[288];
     url[0] = 0;
-    uint32_t i = 0;
-    int in_dsf = 0, match_dsf = 0;
-    while (i < len && !url[0]) {
-        uint32_t s = i;
-        while (i < len && cat[i] != '\n' && cat[i] != '\r') i++;
-        uint32_t e = i;
-        while (i < len && (cat[i] == '\n' || cat[i] == '\r')) i++;
-        if (e <= s || cat[s] == '#') continue;
-        if (e - s == 4 && cat[s] == '@' && cat[s + 1] == 'a' &&
-            cat[s + 2] == 'p' && cat[s + 3] == 'p') {
-            in_dsf = 1; match_dsf = 0; continue;
+    if (frc == 0) {
+        wlf_find_ctx_t f;
+        wlf_zero(&f, sizeof(f));
+        f.name = name;
+        wlf_cat_scan(cat, len, wlf_find_cb, &f);
+        if (f.found_line) {
+            if (wlf_arch_ok(f.best.arch)) f.found_compat = 1;
+            else f.saw_incompat = 1;
         }
-        uint32_t q = s;
-        while (q < e && cat[q] != '=') q++;
-        if (q >= e) continue;
-        uint32_t kl = q - s, vl = e - (q + 1);
-        if (in_dsf) {
-            if (kl == 2 && cat[s] == 'i' && cat[s + 1] == 'd') {
-                int same = ((int)vl == nl);
-                for (int k = 0; same && k < nl; k++) if (cat[q + 1 + k] != name[k]) same = 0;
-                match_dsf = same;
-            } else if (match_dsf && kl == 7 && cat[s] == 'p' && cat[s + 1] == 'a' &&
-                       cat[s + 2] == 'c' && cat[s + 3] == 'k' && cat[s + 4] == 'a' &&
-                       cat[s + 5] == 'g' && cat[s + 6] == 'e') {
-                if (vl < sizeof(url)) {
-                    for (uint32_t k = 0; k < vl; k++) url[k] = cat[q + 1 + k];
-                    url[vl] = 0;
-                }
-            }
-            continue;
+        if (!f.found_compat && f.saw_incompat) {
+            WLF_DBG("katalog-arch-uyumsuz", name, 0);
+            bin_copy(err, cap, "Paket mimarisi uyumsuz");
+            return -1;
         }
-        if ((int)kl != nl) continue;
-        int same = 1;
-        for (int k = 0; k < nl; k++) if (cat[s + k] != name[k]) { same = 0; break; }
-        if (!same) continue;
-        if (vl >= sizeof(url)) continue;
-        for (uint32_t k = 0; k < vl; k++) url[k] = cat[q + 1 + k];
-        url[vl] = 0;
+        if (f.found_compat) {
+            wlf_resolve_entry_url(name, f.best.arch, f.best.pkg,
+                                  f.best.pkg_x64, f.best.pkg_arm64,
+                                  cat_url, url, (int)sizeof(url));
+        }
+    } else if (g_asi->net->link_type && g_asi->net->link_type() == ASI_LINK_NONE) {
+        bin_copy(err, cap, "Katalog indirilemedi");
+        return -1;
     }
+
     if (!url[0]) {
-        WLF_DBG("katalogda-yok", name, 0);
-        bin_copy(err, cap, "Katalogda bulunamadi"); return -1;
+        /* Katalogda yoksa dogrudan release varlik adresine dus:
+         * x86_64 -> apps-v1/<id>.wlf, aarch64 -> apps-v1/<id>-aarch64.wlf */
+        wlf_resolve_entry_url(name, "", "", "", "", cat_url, url, (int)sizeof(url));
     }
 
     WLF_DBG("katalog-bulundu", url, 0);
     return wlf_install_url(url, err, cap);
+}
+
+#define WLF_CAT_LIST_MAX 48
+typedef struct {
+    char id[WLF_NAME_LEN];
+    char title[WLF_TITLE_LEN];
+    char version[WLF_VER_LEN];
+    char category[WLF_CATEGORY_LEN];
+    char arch[16];
+    uint8_t from_dsf;
+} wlf_cat_item_t;
+
+typedef struct {
+    wlf_cat_item_t *items;
+    int count;
+    int cap;
+} wlf_cat_list_t;
+
+static int wlf_collect_cb(const wlf_cat_entry_t *e, int is_dsf, void *ctx) {
+    wlf_cat_list_t *l = (wlf_cat_list_t *)ctx;
+    int idx = -1;
+    for (int i = 0; i < l->count; i++) {
+        if (wlf_str_eq_ci(l->items[i].id, e->id)) { idx = i; break; }
+    }
+    if (idx < 0) {
+        if (l->count >= l->cap) return 0;
+        idx = l->count++;
+        wlf_zero(&l->items[idx], sizeof(l->items[idx]));
+        bin_copy(l->items[idx].id, sizeof(l->items[idx].id), e->id);
+    } else if (is_dsf && l->items[idx].from_dsf &&
+               wlf_arch_ok(l->items[idx].arch) && !wlf_arch_ok(e->arch)) {
+        return 0;
+    }
+    wlf_cat_item_t *it = &l->items[idx];
+    if (is_dsf) it->from_dsf = 1;
+    if (e->title[0]) bin_copy(it->title, sizeof(it->title), e->title);
+    if (e->version[0]) bin_copy(it->version, sizeof(it->version), e->version);
+    if (e->category[0]) bin_copy(it->category, sizeof(it->category), e->category);
+    if (e->arch[0]) bin_copy(it->arch, sizeof(it->arch), e->arch);
+    return 0;
+}
+
+int wlf_catalog_query(const char *query, void (*puts)(const char *s)) {
+    if (!puts) return -1;
+    if (!g_asi || !g_asi->net || !g_asi->net->download || !g_asi->mem || !g_asi->mem->alloc) {
+        puts("Ag servisi yok\n");
+        return -1;
+    }
+    char cat_url[288];
+    char *cat = 0;
+    uint32_t len = 0;
+    if (wlf_fetch_catalog(cat_url, (int)sizeof(cat_url), &cat, &len) != 0) {
+        puts("Katalog indirilemedi\n");
+        return -1;
+    }
+    wlf_cat_item_t *items = (wlf_cat_item_t *)g_asi->mem->alloc(
+        (uint32_t)(WLF_CAT_LIST_MAX * sizeof(wlf_cat_item_t)));
+    if (!items) {
+        puts("Bellek yetersiz\n");
+        return -1;
+    }
+    wlf_cat_list_t list = { items, 0, WLF_CAT_LIST_MAX };
+    wlf_cat_scan(cat, len, wlf_collect_cb, &list);
+
+    if (query && query[0]) {
+        puts("Arama (" ARCTIAN_ARCH_NAME "): ");
+        puts(query);
+        puts("\n");
+    } else {
+        puts("Katalog (" ARCTIAN_ARCH_NAME "):\n");
+    }
+
+    int shown = 0;
+    for (int i = 0; i < list.count; i++) {
+        wlf_cat_item_t *it = &items[i];
+        if (!wlf_arch_ok(it->arch)) continue;
+        if (query && query[0]) {
+            if (!wlf_has_ci(it->id, query) &&
+                !wlf_has_ci(it->title, query) &&
+                !wlf_has_ci(it->category, query))
+                continue;
+        }
+        puts("  ");
+        puts(it->id);
+        if (it->title[0] && !wlf_str_eq_ci(it->title, it->id)) {
+            puts("  ");
+            puts(it->title);
+        }
+        puts("  [");
+        if (it->version[0]) { puts("v"); puts(it->version); puts(" / "); }
+        puts(it->arch[0] ? it->arch : ARCTIAN_ARCH_NAME);
+        puts("]\n");
+        shown++;
+    }
+    if (!shown) puts("  (eslesen paket yok)\n");
+
+    if (g_asi->mem->free) g_asi->mem->free(items);
+    return 0;
 }
 
 int wlf_remove(const char *id) {

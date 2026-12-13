@@ -716,7 +716,8 @@ static int xhci_find_intr_in_dci(usb_device_t *dev, int *mps_out) {
             (dev->endpoints[i].bmAttributes & 0x03u) == USB_EP_TYPE_INTERRUPT) {
             ep_num = dev->endpoints[i].bEndpointAddress & 0x0Fu;
             mps = dev->endpoints[i].wMaxPacketSize & 0x07FFu;
-            if (mps == 0 || mps > 64) mps = 8;
+            if (mps == 0) mps = 8;
+            else if (mps > 64) mps = 64;
             break;
         }
     }
@@ -734,7 +735,8 @@ static void xhci_arm_intr_locked(int slot_id, int dci, int len) {
     xhci_doorbell(slot_id, dci);
 }
 
-static int xhci_poll_interrupt_nonblock(usb_device_t *dev, uint8_t *buf, int len) {
+static int xhci_poll_interrupt_nonblock(usb_device_t *dev, uint8_t *buf, int len,
+                                        int *actual_len_out) {
     if (!xhci_ok || !dev || dev->state != USB_DEVSTATE_CONFIGURED) return -1;
     int slot_id = dev->xhci_slot_id;
     if (slot_id <= 0 || slot_id >= XHCI_MAX_SLOTS) return -1;
@@ -763,12 +765,20 @@ static int xhci_poll_interrupt_nonblock(usb_device_t *dev, uint8_t *buf, int len
     }
 
     uint8_t cc = xhci.xfer_cc[slot_id][dci];
+    uint32_t res = xhci.xfer_res[slot_id][dci];
     xhci.xfer_done[slot_id][dci] = 0;
     xhci_intr_armed[slot_id][dci] = 0;
 
     int rc = -1;
     if (cc == XHCI_CC_SUCCESS || cc == XHCI_CC_SHORT_PACKET) {
-        memcpy(buf, xhci_intr_buf[slot_id][dci], (size_t)xfer_len);
+        int actual = xfer_len;
+        if (cc == XHCI_CC_SHORT_PACKET && res <= (uint32_t)xfer_len)
+            actual = xfer_len - (int)res;
+        if (actual > 0)
+            memcpy(buf, xhci_intr_buf[slot_id][dci], (size_t)actual);
+        if (actual < xfer_len)
+            memset(buf + actual, 0, (size_t)(xfer_len - actual));
+        if (actual_len_out) *actual_len_out = actual;
         rc = 0;
     } else if (cc == XHCI_CC_STALL) {
         xhci_reset_endpoint_locked(slot_id, dci);
@@ -783,13 +793,29 @@ static int xhci_poll_interrupt_nonblock(usb_device_t *dev, uint8_t *buf, int len
 int xhci_poll_keyboard(usb_device_t *dev, uint8_t *buf) {
     if (!dev || !dev->is_keyboard) return -1;
     memset(buf, 0, 8);
-    return xhci_poll_interrupt_nonblock(dev, buf, 8);
+    return xhci_poll_interrupt_nonblock(dev, buf, 8, 0);
+}
+
+int xhci_poll_mouse_report(usb_device_t *dev, uint8_t *buf, int max_len, int *actual_len_out) {
+    if (!dev || !dev->is_mouse || !buf || max_len <= 0) return -1;
+    int mps = 8;
+    (void)xhci_find_intr_in_dci(dev, &mps);
+    int req_len = mps;
+    if (dev->hid_use_report_protocol && dev->hid_mouse.report_byte_len > 0 &&
+        (int)dev->hid_mouse.report_byte_len > req_len) {
+        req_len = (int)dev->hid_mouse.report_byte_len;
+    }
+    if (!dev->hid_use_report_protocol && req_len < 4) req_len = 4;
+    if (req_len > max_len) req_len = max_len;
+    if (req_len > 64) req_len = 64;
+    memset(buf, 0, (size_t)req_len);
+    return xhci_poll_interrupt_nonblock(dev, buf, req_len, actual_len_out);
 }
 
 int xhci_poll_mouse(usb_device_t *dev, uint8_t *buf) {
-    if (!dev || !dev->is_mouse) return -1;
+    if (!dev || !dev->is_mouse || !buf) return -1;
     memset(buf, 0, 4);
-    return xhci_poll_interrupt_nonblock(dev, buf, 4);
+    return xhci_poll_interrupt_nonblock(dev, buf, 4, 0);
 }
 
 /* ---- Port reset & enumeration ---- */
@@ -860,6 +886,7 @@ typedef struct {
     usb_endpoint_descriptor_t endpoints[USB_MAX_ENDPOINTS];
     int endpoint_count;
     int alt0_ep_count;
+    uint16_t hid_report_desc_len;
 } xhci_iface_info_t;
 
 static int xhci_register_device_slot(const usb_device_t *tmpl) {
@@ -993,6 +1020,17 @@ static int xhci_enum_port_locked(int port, int *added_idxs, int *added_cnt_out, 
                 ifaces[cur_idx].subclass = ifc->bInterfaceSubClass;
                 ifaces[cur_idx].protocol = ifc->bInterfaceProtocol;
             }
+        } else if (p[1] == USB_DESC_HID && dlen >= 9 && cur_idx >= 0 && cur_alt == 0) {
+            uint8_t num_desc = p[5];
+            for (uint8_t d = 0; d < num_desc; d++) {
+                uint32_t off = 6u + (uint32_t)d * 3u;
+                if (off + 3u > dlen) break;
+                if (p[off] == USB_DESC_REPORT) {
+                    ifaces[cur_idx].hid_report_desc_len =
+                        (uint16_t)p[off + 1] | ((uint16_t)p[off + 2] << 8);
+                    break;
+                }
+            }
         } else if (p[1] == USB_DESC_ENDPOINT && dlen >= 7 && cur_idx >= 0) {
             bool take_ep = (cur_alt == 0) ||
                            (cur_alt == 1 && ifaces[cur_idx].class_code == 0x0Au &&
@@ -1059,6 +1097,7 @@ static int xhci_enum_port_locked(int port, int *added_idxs, int *added_cnt_out, 
             iface_dev.endpoint_count = ifaces[k].endpoint_count;
             for (int e = 0; e < ifaces[k].endpoint_count; e++)
                 iface_dev.endpoints[e] = ifaces[k].endpoints[e];
+            iface_dev.hid_report_desc_len = ifaces[k].hid_report_desc_len;
             iface_dev.state = USB_DEVSTATE_CONFIGURED;
             if (iface_dev.class_code == USB_CLASS_HID) {
                 iface_dev.is_keyboard = (iface_dev.protocol == USB_PROTOCOL_KEYBOARD);

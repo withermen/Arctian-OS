@@ -265,11 +265,11 @@ void run_app_done(lv_timer_t *t) {
         char *cid = 0;
         int d = c->idx - arctian_app_count;
         if (d >= 0 && d < g_dyn_count && g_asi && g_asi->mem && g_asi->mem->alloc) {
-            cid = (char *)g_asi->mem->alloc(DPK_ID_LEN);
+            cid = (char *)g_asi->mem->alloc(WLF_NAME_LEN);
             if (cid) {
                 const char *p = g_dyn[d].id;
                 int n = 0;
-                for (; n < DPK_ID_LEN - 1 && p[n]; n++) cid[n] = p[n];
+                for (; n < WLF_NAME_LEN - 1 && p[n]; n++) cid[n] = p[n];
                 cid[n] = 0;
             }
         }
@@ -501,16 +501,17 @@ void open_registry_app(int idx) {
                 const char *name;
                 const char *wlf;
                 const char *title_prefix;
-            } k_r3_apps[7] = {
+            } k_r3_apps[8] = {
                 { "terminal",    "/apps/terminal.wlf", "Terminal (Ring-3)" },
                 { "filemanager", "/apps/dosya.wlf",    "Dosya Yöneticisi (Ring-3)" },
                 { "metin",       "/apps/metin.wlf",    "Metin Düzenleyici (Ring-3)" },
                 { "taskmgr",     "/apps/sistem.wlf",   "Sistem İzleyici (Ring-3)" },
                 { "foto",        "/apps/foto.wlf",     "Fotoğraflar (Ring-3)" },
+                { "medya",       "/apps/medya.wlf",    "Medya Oynatıcı (Ring-3)" },
                 { "takvim",      "/apps/takvim.wlf",   "Takvim (Ring-3)" },
                 { "hesap",       "/apps/hesap.wlf",    "Hesap Makinesi (Ring-3)" },
             };
-            for (int i = 0; i < 7; i++) {
+            for (int i = 0; i < 8; i++) {
                 if (!title_eq(a0->name, k_r3_apps[i].name)) continue;
                 if (!afs_elf_exists(k_r3_apps[i].wlf)) break;
                 if (focus_win_by_prefix(k_r3_apps[i].title_prefix)) return;

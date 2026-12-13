@@ -1857,7 +1857,7 @@ static void s_apps_card(void) {
 
     lv_obj_t *c2 = scard(g_content);
     stitle(c2, "Kurulu Paketler");
-    sdesc(c2, "DuckStore üzerinden yüklenen DPK uygulamaları.");
+    sdesc(c2, "DuckStore üzerinden yüklenen .wlf uygulamaları.");
     int ic = (arctian_store && arctian_store->count_installed) ? arctian_store->count_installed() : 0;
     if (ic <= 0) {
         sdesc(c2, "Henüz ek paket kurulmadı. DuckStore'dan uygulama kurabilirsiniz.");

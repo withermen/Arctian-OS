@@ -76,8 +76,9 @@ if not "%ISO_ST%"=="0" (
 for %%f in ("%ISO%") do set "ISO_SIZE=%%~zf"
 
 REM Hangi varyant uretildi? (DEBUG=1 -> karsilama/kurulum ekranlari atlanir)
-REM version.json tek satir: { "version": "0.7" } -> 3. token, tirnaksiz
-for /f "usebackq tokens=3 delims=:, " %%a in ("%PROJ%\version.json") do set "VER=%%~a"
+REM version.json cok satirli JSON olabilir; PowerShell ConvertFrom-Json ile guvenli oku
+set "VER=0.0"
+for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "(Get-Content -LiteralPath '%PROJ%\version.json' -Raw | ConvertFrom-Json).version"`) do set "VER=%%a"
 
 echo.
 echo ========================================

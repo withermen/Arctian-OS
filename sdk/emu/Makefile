@@ -24,7 +24,7 @@ CFLAGS   += -std=gnu11 -DNDEBUG -w -fno-strict-aliasing -MMD -MP
 INCLUDES := -I$(ROOT)/sdk/emu/shim -I$(ROOT)/sdk/emu \
             -I$(ROOT)/include/arctian -I$(ROOT)/desktop -I$(ROOT)/desktop/shell \
             -I$(ROOT)/desktop/ui-kit -I$(ROOT)/desktop/port -I$(ROOT)/desktop/theme \
-            -I$(ROOT)/install -I$(ROOT)/lib \
+            -I$(ROOT)/install -I$(ROOT)/lib -I$(ROOT)/lib/gfx \
             -I$(ROOT)/third_party -I$(ROOT)/third_party/lvgl \
             -DLV_CONF_INCLUDE_SIMPLE
 LDLIBS   := -lm
@@ -53,7 +53,7 @@ LVGL_C := $(shell cd $(ROOT) && find third_party/lvgl/src -name '*.c' \
 
 # ---- OS'tan dogrudan derlenen dosyalar ----
 OS_C := desktop/wlf_host.c desktop/wlf_vm.c desktop/port/lv_port.c \
-        desktop/theme/adl_wolf.c desktop/sig.c lib/png.c lib/svg.c
+        desktop/theme/adl_wolf.c desktop/sig.c lib/gfx/png.c lib/gfx/svg.c
 
 # ---- emulatorin kendi kaynaklari ----
 EMU_C := sdk/emu/emu_main.c sdk/emu/emu_shim.c sdk/emu/emu_pkg.c \

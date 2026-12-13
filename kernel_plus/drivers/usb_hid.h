@@ -23,6 +23,9 @@ typedef struct {
 int usb_hid_init(void);
 int usb_hid_init_device(usb_device_t *dev);
 void usb_hid_poll(void);
+void usb_hid_poll_mouse(usb_device_t *dev);
+void usb_hid_process_mouse_report(usb_device_t *dev, const uint8_t *buf, int len);
+int usb_hid_parse_report_desc(const uint8_t *desc, int len, usb_hid_mouse_layout_t *out);
 
 int usb_hid_keyboard_count(void);
 int usb_hid_mouse_count(void);
@@ -30,6 +33,7 @@ int usb_hid_mouse_count(void);
 bool usb_hid_has_keyboard(void);
 bool usb_hid_has_mouse(void);
 
+int usb_hid_set_protocol(usb_device_t *dev, uint16_t protocol);
 void usb_hid_set_boot_protocol(usb_device_t *dev);
 
 #endif

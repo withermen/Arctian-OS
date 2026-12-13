@@ -9,7 +9,6 @@ int usb_device_count = 0;
 
 static uint8_t usb_prev_mod[USB_MAX_DEVICES];
 static uint8_t usb_prev_keys[USB_MAX_DEVICES][6];
-static uint8_t usb_mouse_buf[USB_MAX_DEVICES][4];
 
 /* Complete USB HID Usage Page 0x07 -> PS/2 Set-1 scancode mapping table.
  * Extended (0xE0-prefixed) usages are flagged separately via usb_hid_is_extended(). */
@@ -174,24 +173,6 @@ static void usb_process_keyboard(usb_device_t *dev, uint8_t *buf) {
         usb_prev_keys[idx][i] = buf[2 + i];
 }
 
-static void usb_process_mouse(usb_device_t *dev, uint8_t *buf) {
-    int idx = (int)(dev - usb_devices);
-    if (idx < 0 || idx >= USB_MAX_DEVICES) return;
-
-    int dx = (int)(int8_t)buf[1];
-    int dy = -(int)(int8_t)buf[2]; /* USB HID +Y is down; mouse_usb_move subtracts dy */
-    int scroll = (int)(int8_t)buf[3];
-    uint8_t buttons = buf[0] & 0x07;
-
-    if (dx != 0 || dy != 0 || scroll != 0 || buttons != (usb_mouse_buf[idx][0] & 0x07)) {
-        usb_mouse_buf[idx][0] = buf[0];
-        usb_mouse_buf[idx][1] = buf[1];
-        usb_mouse_buf[idx][2] = buf[2];
-        usb_mouse_buf[idx][3] = buf[3];
-        mouse_usb_move(dx, dy, buttons, scroll);
-    }
-}
-
 uint8_t usb_hid_scancode_lookup(uint8_t hid_usage) {
     return usb_hid_to_scancode[hid_usage];
 }
@@ -234,7 +215,6 @@ void usb_init(void) {
     kernel_debug("USB: Sürücü başlatılıyor...");
     memset(usb_prev_mod, 0, sizeof(usb_prev_mod));
     memset(usb_prev_keys, 0, sizeof(usb_prev_keys));
-    memset(usb_mouse_buf, 0, sizeof(usb_mouse_buf));
 
     pci_init();
 
@@ -309,19 +289,7 @@ void usb_poll_all(void) {
             if (ret == 0)
                 usb_process_keyboard(dev, buf);
         } else if (dev->is_mouse) {
-            if (dev->xhci_slot_id > 0) {
-                ret = xhci_poll_mouse(dev, buf);
-            } else {
-                for (int c = 0; c < usb_controller_count; c++) {
-                    usb_controller_t *ctrl = &usb_controllers[c];
-                    if (!ctrl->initialized) continue;
-                    if (ctrl->usb_type == 0) ret = uhci_poll_mouse(dev, buf);
-                    else if (ctrl->usb_type == 2) ret = ehci_poll_mouse(dev, buf);
-                    if (ret == 0) break;
-                }
-            }
-            if (ret == 0)
-                usb_process_mouse(dev, buf);
+            usb_hid_poll_mouse(dev);
         }
     }
 }

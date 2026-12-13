@@ -22,7 +22,8 @@ int store_install(const void *pkg, uint32_t size, char *err, int errcap) {
     const wlf_header_t *h = 0;
     int vr = wlf_validate(b, size, &h);
     if (vr != 0) {
-        bin_copy(err, errcap, "Gecersiz veya imzasiz .wlf.");
+        if (vr == -15) bin_copy(err, errcap, "Paket mimarisi uyumsuz.");
+        else bin_copy(err, errcap, "Gecersiz veya imzasiz .wlf.");
         return -1;
     }
     char id[WLF_NAME_LEN];

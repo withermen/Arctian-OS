@@ -531,37 +531,11 @@ static void t_light_theme(void) {
 
 
 /* ---- 28. Tarayici fetch koprusu (0.6) ------------------------------
- * JS motorunun `fetch` cagrisi host koprusune ulasiyor mu? Gecersiz
- * URL'de bile cokmemeli ve -1 donmeli. */
+ * Host koprusu fetch alani var mi (tarayici surumu)? */
 static void t_js_fetch(void) {
-    extern int wolf_engine_eval(const char *src, unsigned len, char *out, unsigned cap);
-    extern unsigned wolf_engine_version(void);
-    /* QuickJS kaldirildi: motor yok (surum 0), eval cokmeden -3 doner. */
-    char jout[64];
-    int jr = wolf_engine_eval("1+1", 3, jout, sizeof(jout));
-    t_res("js-motor-yok", wolf_engine_version() == 0 && jr == -3);
-
-    /* Host koprusu fetch alani var mi (tarayici surumu)? */
     int have = 0;
     if (g_asi && g_asi->net && g_asi->net->download) have = 1;
     t_res("js-fetch-altyapi", have);
-}
-
-/* ---- 29. DPK ABI imzasi (0.6) -------------------------------------- */
-static void t_dpk_abi(void) {
-    const char *sig = dpk_abi_signature();
-    t_res("dpk-abi-imza", sig && sig[0]);
-    if (sig) {
-        t_puts("[t06] abi=");
-        t_puts(sig);
-        t_puts("\n");
-        /* "arctian-" oneki ve en az bir hex basamak */
-        int ok = 1;
-        const char *pre = "arctian-";
-        for (int i = 0; pre[i]; i++) if (sig[i] != pre[i]) ok = 0;
-        if (!sig[8]) ok = 0;
-        t_res("dpk-abi-bicim", ok);
-    }
 }
 
 static void t_rtc(void) {
@@ -621,7 +595,6 @@ void t06_selftest(void) {
     t_ws_move();
     t_light_theme();
     t_js_fetch();
-    t_dpk_abi();
     t_rtc();
     t_puts("[t06] ==== bitti ====\n");
 }

@@ -2,7 +2,7 @@
 #define ARCTIAN_OOBE_H
 
 /* ============================================================================
- * Arctian OS 1.4 - Unified First-Run OOBE Wizard (Liquid Glass, 4 Adim)
+ * Arctian OS (ARCTIAN_VERSION_STR) - Unified First-Run OOBE Wizard (Liquid Glass, 4 Adim)
  *
  *  Adim 1 : Hos Geldiniz & Klavye Duzeni (TR-Q / TR-F / EN-Q)
  *  Adim 2 : Saat Dilimi & Tarih (UTC+3 Istanbul varsayilan, canli saat)

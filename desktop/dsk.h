@@ -16,15 +16,7 @@
 #include "png.h"
 #include "svg.h"
 #include "app.h"
-#include "dpk.h"
 #include "wlf.h"
-
-/* DPK ABI imzasi: DPK kodu desktop sembol ADRESLERINE mutlak linklenir.
- * Kod degisince adresler kayar ve eski paket page fault verir. Imza, sabit
- * bir islevin CALISMA ANINDAKI adresinden turetilir — paketleyicinin `nm` ile
- * okudugu degerle aynidir (desktop sabit adrese yuklenir, PIE degil).
- * Uyumsuz paket calistirilmadan reddedilir. */
-const char *dpk_abi_signature(void);
 #include "wolf.h"
 #include "memory_map.h"
 #include "sig.h"
@@ -104,7 +96,7 @@ extern int g_icon_big;          /* 1 = buyuk simge modu (kv: bigicons) */
 #define GRID_Y ic_s(32)
 
 /* ================================================================ */
-/* DuckStore: DPK paketleri, runtime yukleyici ve uygulama platformu */
+/* DuckStore: WLF paketleri, runtime yukleyici ve uygulama platformu */
 /* ================================================================ */
 #define MAX_DYN_APPS   32
 #define DYN_FNAME_LEN  40
@@ -177,7 +169,7 @@ typedef struct {
 } dicon_t;
 
 typedef struct {
-    char     id[DPK_ID_LEN];
+    char     id[WLF_NAME_LEN];
     char     title[48];
     char     category[32];
     char     version[16];
@@ -194,7 +186,7 @@ typedef struct {
     uint32_t icon_png_len;
     uint32_t perms;
     int      open;
-    /* 0.7: uygulama bicimi. 0 = DPK (native), 1 = WLF native, 2 = WLF bytecode. */
+    /* 0.7: uygulama bicimi. 1 = WLF native, 2 = WLF bytecode. */
     int      kind;
     uint32_t flags;
     /* 0.7 uygulama modeli: her uygulama bir .wlf'tir ve rol tasir. */
@@ -372,7 +364,6 @@ extern char g_wall_active[40];
 extern dyn_app_t g_dyn[MAX_DYN_APPS];
 extern int g_dyn_count;
 extern int g_launch_dyn;
-extern uint8_t g_pkg_buf[DPK_MAX_PACKAGE];
 extern const accent_def_t g_accents[];
 extern const int g_accent_n;
 extern set_kv_t s_kv[SET_KV_MAX];
@@ -727,12 +718,8 @@ void handle_app_crash(int code);
 int hex_nib(char c);
 void pct_decode(char *dst, int cap, const char *src, int len);
 int key_eq(const char *k, int klen, const char *want);
-int dpk_is_package_name(const char *nm);
-int dpk_validate(const uint8_t *buf, uint32_t size, const dpk_header_t **out);
 int perm_low(int c);
 int perm_word_eq(const char *s, int len, const char *w);
-uint32_t perms_parse(const char *s);
-void dpk_parse_meta(const uint8_t *m, uint32_t len, dyn_app_t *d);
 int dyn_find(const char *id);
 dyn_app_t *dyn_register(const char *id);
 int afs_read_at(const char *path, void *buf, uint32_t cap, uint32_t *out_len);
@@ -740,7 +727,6 @@ int afs_read_file(const char *name, void *buf, uint32_t cap, uint32_t *out_len);
 int afs_write_app_pkg(const char *id, const void *buf, uint32_t len);
 char *icon_dup(const uint8_t *p, uint32_t n);
 unsigned char *icon_dup_bin(const uint8_t *p, uint32_t n);
-void dyn_apply_package(dyn_app_t *d, const uint8_t *buf, uint32_t size, const dpk_header_t *h);
 void dyn_scan_one(const char *full_path);
 void dyn_scan_afs(void);
 /* .wlf calisma zamani: widget agaci + wolf_api_t (wlf_host.c) */
@@ -774,6 +760,7 @@ int  wlf_install_file(const char *path, char *err, int cap);   /* .wlf dosyasini
 int  wlf_remove(const char *id);
 int  wlf_install_url(const char *url, char *err, int cap);
 int  wlf_install_name(const char *name, char *err, int cap); /* katalogdan indir (0.8) */
+int  wlf_catalog_query(const char *query, void (*puts)(const char *s));
 void wlf_diag(const char *tag, const char *s);   /* seri teshis */
 
 const arctian_app_t *app_get(int i);
@@ -826,7 +813,7 @@ void lock_hide_desktop(int hide);
 void rebuild_desktop_ui(void);
 void rebuild_menu_ui(void);
 void rebuild_shell_ui(void);
-int store_install(const void *dpk, uint32_t size, char *err, int errcap);
+int store_install(const void *pkg, uint32_t size, char *err, int errcap);
 int store_uninstall(const char *id);
 int store_is_system(const char *id);
 int store_launch(const char *id);

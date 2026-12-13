@@ -416,8 +416,6 @@ int  g_dyn_count = 0;
 
 int  g_launch_dyn = -1;
 
-uint8_t g_pkg_buf[DPK_MAX_PACKAGE];
-
 const accent_def_t g_accents[] = {
     { "Arctian Mavi", 0x3B82F6, 0x8B5CF6 },
     { "Menekşe",      0x8B5CF6, 0xEC4899 },

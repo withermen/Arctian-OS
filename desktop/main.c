@@ -1025,13 +1025,26 @@ void desktop_main(void *arg) {
             }
             if (busy || !now_ms || !s_last_act_ms) {
                 s_last_act_ms = now_ms;
+#ifdef __x86_64__
                 asm volatile("hlt");
+#elif defined(__aarch64__)
+                __asm__ volatile("yield");
+#endif
             } else if ((now_ms - s_last_act_ms) < 200u) {
+#ifdef __x86_64__
                 asm volatile("hlt");
+#elif defined(__aarch64__)
+                __asm__ volatile("yield");
+#endif
             } else {
                 uint64_t until = now_ms + 8u;
                 while (g_asi->time->ticks_ms() < until) {
+#ifdef __x86_64__
                     asm volatile("hlt");
+#elif defined(__aarch64__)
+                    if (g_asi->time && g_asi->time->sleep_ms) g_asi->time->sleep_ms(1);
+                    else __asm__ volatile("yield");
+#endif
                     if (g_shell_dirty || g_lock_request || s_res_pending >= 0) {
                         s_last_act_ms = g_asi->time->ticks_ms();
                         break;

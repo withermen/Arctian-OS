@@ -507,6 +507,13 @@ int ehci_poll_keyboard(usb_device_t *dev, uint8_t *buf) {
     return ehci_interrupt_transfer(dev, buf, 8, 0);
 }
 
+int ehci_poll_mouse_report(usb_device_t *dev, uint8_t *buf, int max_len) {
+    if (!ehci_ok || !dev || !dev->is_mouse || !buf || max_len <= 0) return -1;
+    int req_len = (max_len > 64) ? 64 : max_len;
+    memset(buf, 0, (size_t)req_len);
+    return ehci_interrupt_transfer(dev, buf, req_len, 0);
+}
+
 int ehci_poll_mouse(usb_device_t *dev, uint8_t *buf) {
     if (!ehci_ok || !dev || !dev->is_mouse) return -1;
     memset(buf, 0, 4);

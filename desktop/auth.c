@@ -278,6 +278,7 @@ static void auth_store(void) {
  * bilen salt'i aynen hesaplayabilir. Donanim uretebiliyorsa RDRAND kullanilir,
  * uretilemiyorsa saat + tik + yigin adresi birlikte karistirilir. */
 static int auth_have_rdrand(void) {
+#ifdef __x86_64__
     static int cached = -1;
     if (cached < 0) {
         uint32_t a, b, c, d;
@@ -285,9 +286,13 @@ static int auth_have_rdrand(void) {
         cached = (int)((c >> 30) & 1u);
     }
     return cached;
+#else
+    return 0;
+#endif
 }
 
 static uint64_t auth_rdrand(void) {
+#ifdef __x86_64__
     /* RDRAND yoksa (qemu64, eski CPU'lar) yonerge #UD panic uretir;
      * CPUID once kontrol edilir, fallback karisim new_salt'ta zaten var. */
     if (!auth_have_rdrand()) return 0;
@@ -295,6 +300,9 @@ static uint64_t auth_rdrand(void) {
     unsigned char ok = 0;
     __asm__ volatile("rdrand %0; setc %1" : "=r"(v), "=qm"(ok));
     return ok ? v : 0;
+#else
+    return 0;
+#endif
 }
 
 static void new_salt(uint8_t out[8]) {
@@ -311,7 +319,11 @@ static void new_salt(uint8_t out[8]) {
     if (g_asi && g_asi->time && g_asi->time->ticks_ms)
         seed ^= g_asi->time->ticks_ms() * 0xff51afd7ed558ccdull;
     uint64_t tsc = 0;
+#ifdef __x86_64__
     __asm__ volatile("rdtsc" : "=A"(tsc));
+#elif defined(__aarch64__)
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(tsc));
+#endif
     seed ^= tsc;
     seed ^= (uint64_t)(uintptr_t)&dt;
     for (int i = 0; i < 4; i++) {
