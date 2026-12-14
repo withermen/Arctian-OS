@@ -8,6 +8,24 @@ extern uint8_t __heap_start[];
 extern uint8_t __heap_end[];
 extern const unsigned char g_rpi_diag_wlf[];
 extern const unsigned int g_rpi_diag_wlf_len;
+extern const unsigned char g_wlf_terminal[];
+extern const unsigned int g_wlf_terminal_len;
+extern const unsigned char g_wlf_dosya[];
+extern const unsigned int g_wlf_dosya_len;
+extern const unsigned char g_wlf_metin[];
+extern const unsigned int g_wlf_metin_len;
+extern const unsigned char g_wlf_sistem[];
+extern const unsigned int g_wlf_sistem_len;
+extern const unsigned char g_wlf_foto[];
+extern const unsigned int g_wlf_foto_len;
+extern const unsigned char g_wlf_takvim[];
+extern const unsigned int g_wlf_takvim_len;
+extern const unsigned char g_wlf_hesap[];
+extern const unsigned int g_wlf_hesap_len;
+extern const unsigned char g_wlf_medya[];
+extern const unsigned int g_wlf_medya_len;
+extern const unsigned char g_wlf_gl_cube[];
+extern const unsigned int g_wlf_gl_cube_len;
 
 /* =========================================================================
  * Console (PL011 UART0)
@@ -540,7 +558,7 @@ static asi_input_t s_input = {
  * In-Memory VFS (read-write /etc/settings.cfg, settings.cfg, /home/user/, etc.)
  * ========================================================================= */
 
-#define VFS_MAX_NODES 128
+#define VFS_MAX_NODES 256
 #define VFS_PATH_MAX  128
 
 typedef struct {
@@ -1795,9 +1813,28 @@ void *asi_arm64_init(void) {
     heap_init(h_start, h_end);
     vfs_init();
     arm64_vfs_ensure_dir("/tmp");
-    if (g_rpi_diag_wlf_len > 0U) {
-        if (arm64_vfs_seed_file("/apps/rpi_diag.wlf", g_rpi_diag_wlf, g_rpi_diag_wlf_len) == 0) {
-            uart_printf("[vfs] Seeded /tmp and /apps/rpi_diag.wlf (%u bytes)\n", g_rpi_diag_wlf_len);
+
+    static const struct {
+        const char          *path;
+        const unsigned char *data;
+        const unsigned int  *len;
+    } k_seed_apps[] = {
+        { "/apps/rpi_diag.wlf", g_rpi_diag_wlf, &g_rpi_diag_wlf_len },
+        { "/apps/terminal.wlf", g_wlf_terminal, &g_wlf_terminal_len },
+        { "/apps/dosya.wlf",    g_wlf_dosya,    &g_wlf_dosya_len },
+        { "/apps/metin.wlf",    g_wlf_metin,    &g_wlf_metin_len },
+        { "/apps/sistem.wlf",   g_wlf_sistem,   &g_wlf_sistem_len },
+        { "/apps/foto.wlf",     g_wlf_foto,     &g_wlf_foto_len },
+        { "/apps/takvim.wlf",   g_wlf_takvim,   &g_wlf_takvim_len },
+        { "/apps/hesap.wlf",    g_wlf_hesap,    &g_wlf_hesap_len },
+        { "/apps/medya.wlf",    g_wlf_medya,    &g_wlf_medya_len },
+        { "/apps/gl_cube.wlf",  g_wlf_gl_cube,  &g_wlf_gl_cube_len },
+    };
+    uart_printf("[vfs] Seeded /tmp\n");
+    for (size_t i = 0; i < sizeof(k_seed_apps) / sizeof(k_seed_apps[0]); i++) {
+        uint32_t sz = (uint32_t)(*k_seed_apps[i].len);
+        if (sz > 0U && arm64_vfs_seed_file(k_seed_apps[i].path, k_seed_apps[i].data, sz) == 0) {
+            uart_printf("[vfs] Seeded %s (%u bytes)\n", k_seed_apps[i].path, sz);
         }
     }
 

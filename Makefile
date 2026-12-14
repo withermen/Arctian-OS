@@ -454,6 +454,7 @@ RPI4_DSK_CFLAGS  = $(RPI4_BASE_CFLAGS) -Wall -Wextra -O2 $(DESKTOP_INCLUDES)
 RPI4_C_SRCS     = $(sort $(wildcard $(RPI4_DIR)/*.c))
 RPI4_S_SRCS     = $(sort $(wildcard $(RPI4_DIR)/*.S))
 RPI4_DIAG_WLF   = $(wildcard $(OUT_DIR)/wlf/rpi_diag-aarch64.wlf)
+RPI4_APP_WLF_IDS = terminal dosya metin sistem foto takvim hesap medya gl_cube
 RPI4_MUSL_SO    = $(wildcard /tmp/arm64_musl/lib/ld-musl-aarch64.so.1)
 RPI4_HELLO_DYN  = $(wildcard /tmp/hello_dyn_arm64.elf)
 RPI4_ARCH_OBJS  = $(patsubst $(RPI4_DIR)/%.c,$(RPI4_OBJ_DIR)/arch/%.o,$(RPI4_C_SRCS)) \
@@ -524,6 +525,25 @@ $(RPI4_OBJ_DIR)/arch/rpi_diag_wlf_blob.c: $(RPI4_DIAG_WLF) tools/bin2c.py
 $(RPI4_OBJ_DIR)/arch/rpi_diag_wlf_blob.o: $(RPI4_OBJ_DIR)/arch/rpi_diag_wlf_blob.c
 	@mkdir -p $(dir $@)
 	$(AARCH64_CC) $(RPI4_CFLAGS) -c -o $@ $<
+
+define RPI4_WLF_BLOB
+RPI4_WLF_SRC_$(1) := $$(wildcard $$(OUT_DIR)/wlf/$(1)-aarch64.wlf)
+RPI4_ARCH_OBJS += $$(RPI4_OBJ_DIR)/arch/wlf_$(1)_blob.o
+
+$$(RPI4_OBJ_DIR)/arch/wlf_$(1)_blob.c: $$(RPI4_WLF_SRC_$(1)) tools/bin2c.py
+	@mkdir -p $$(dir $$@)
+	@if [ -n "$$(RPI4_WLF_SRC_$(1))" ]; then \
+	    python3 tools/bin2c.py $$(RPI4_WLF_SRC_$(1)) $$@ g_wlf_$(1); \
+	else \
+	    printf 'const unsigned char g_wlf_$(1)[] = {0};\nconst unsigned int g_wlf_$(1)_len = 0;\n' > $$@; \
+	fi
+
+$$(RPI4_OBJ_DIR)/arch/wlf_$(1)_blob.o: $$(RPI4_OBJ_DIR)/arch/wlf_$(1)_blob.c
+	@mkdir -p $$(dir $$@)
+	$$(AARCH64_CC) $$(RPI4_CFLAGS) -c -o $$@ $$<
+endef
+
+$(foreach id,$(RPI4_APP_WLF_IDS),$(eval $(call RPI4_WLF_BLOB,$(id))))
 
 $(RPI4_OBJ_DIR)/arch/el0_musl_blobs.c: $(RPI4_MUSL_SO) $(RPI4_HELLO_DYN) tools/bin2c.py
 	@mkdir -p $(dir $@)
@@ -604,11 +624,13 @@ rpi4: $(RPI4_KERNEL)
 $(RPI4_IMG): $(RPI4_KERNEL) boot/rpi4/config.txt tools/mk_rpi4_img.py \
              boot/rpi4/firmware/start4.elf boot/rpi4/firmware/fixup4.dat \
              boot/rpi4/firmware/bcm2711-rpi-4-b.dtb \
-             $(wildcard boot/rpi4/firmware/brcm/*)
+             $(wildcard boot/rpi4/firmware/brcm/*) \
+             $(wildcard $(OUT_DIR)/wlf/*-aarch64.wlf)
 	python3 tools/mk_rpi4_img.py \
 	    --kernel $(RPI4_KERNEL) \
 	    --config boot/rpi4/config.txt \
 	    --fw-dir boot/rpi4/firmware \
+	    --apps-dir $(OUT_DIR)/wlf \
 	    --out $@
 
 rpi4-img: $(RPI4_IMG)
