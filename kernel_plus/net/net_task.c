@@ -1,4 +1,5 @@
 #include "net_task.h"
+#ifdef __x86_64__
 #include "sched.h"
 #include "sync.h"
 #include "caps.h"
@@ -207,3 +208,42 @@ void net_task_service(void) {
     sched_irq_restore(f);
     if (done) done(0, user);
 }
+#else
+/* AArch64: senkron/cooperative yoklama — ayri arka plan thread'i gerektirmez. */
+static asi_net_done_t s_done;
+static void *s_user;
+static int   s_done_pending;
+
+void net_task_init(void) {
+    s_done = 0;
+    s_user = 0;
+    s_done_pending = 0;
+}
+
+int net_task_available(void) { return 1; }
+int net_task_busy(void) { return 0; }
+void net_task_wake(void) {}
+void net_task_yield_point(void) {}
+
+int net_task_submit(void (*fn)(void *), asi_net_done_t done, void *user) {
+    if (!fn) return -1;
+    if (s_done_pending) net_task_service();
+    fn(user);
+    if (done) {
+        s_done = done;
+        s_user = user;
+        s_done_pending = 1;
+    }
+    return 0;
+}
+
+void net_task_service(void) {
+    if (!s_done_pending) return;
+    asi_net_done_t done = s_done;
+    void *user = s_user;
+    s_done = 0;
+    s_user = 0;
+    s_done_pending = 0;
+    if (done) done(0, user);
+}
+#endif

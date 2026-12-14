@@ -303,7 +303,7 @@ void ksock_selftest(void) {
                 ipv4_poll();
                 n = ksock_recv(fd, rx, sizeof(rx) - 1);
                 if (n > 0) break;
-                for (int w = 0; w < 2000; w++) { __asm__ volatile("pause"); }
+                for (int w = 0; w < 2000; w++) { cpu_relax(); }
             }
             if (n > 0) {
                 rx[n] = 0;
@@ -331,7 +331,7 @@ void ksock_selftest(void) {
                 ipv4_poll();
                 n = ksock_recv(fd, rx, sizeof(rx) - 1);
                 if (n > 0) break;
-                for (int w = 0; w < 2000; w++) { __asm__ volatile("pause"); }
+                for (int w = 0; w < 2000; w++) { cpu_relax(); }
             }
             if (n > 0) {
                 rx[n] = 0;

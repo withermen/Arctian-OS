@@ -1,12 +1,12 @@
-/* Firefox Self-Extracting Launcher (Ring-3 Static-PIE ELF64) for Arctian OS
+/* Firefox Self-Extracting Launcher (Ring-3 Static ELF64) for Arctian OS (x86_64 & aarch64)
  *
- * Single-file AppImage-style launcher embedded inside firefox.wlf:
+ * Single-file AppImage-style launcher embedded inside firefox.wlf / firefox-aarch64.wlf:
  *   1. On first run (missing /opt/firefox/.ready_161):
  *      - Locates the embedded "ARCFX1\0\0" trailer in its own .wlf file
  *      - Opens a dark Arctian UI progress window
  *      - Streams embedded firefox_bundle.tar.gz to /tmp/firefox_bundle.tar.gz
  *      - Extracts it into /opt/firefox via /apps/busybox.wlf tar -xzf
- *      - Ensures /lib/ld-musl-x86_64.so.1 exists
+ *      - Ensures /lib/ld-musl-<arch>.so.1 exists
  *      - Writes /opt/firefox/.ready_161
  *   2. Launches /opt/firefox/usr/bin/arctian-wayland if wayland-0 is inactive
  *   3. Sets Wayland/GTK3/Firefox environment variables and execve's
@@ -46,11 +46,24 @@ extern char **environ;
 #define FALLBACK_WAYLAND    "/apps/arctian-wayland.wlf"
 #define FIREFOX_BIN         OPT_FIREFOX_DIR "/usr/lib/firefox/firefox"
 
-#define BUNDLED_LD_MUSL     OPT_FIREFOX_DIR "/lib/ld-musl-x86_64.so.1"
-#define SYSTEM_LD_MUSL      "/lib/ld-musl-x86_64.so.1"
-#define SYSTEM_LIBC_MUSL    "/lib/libc.musl-x86_64.so.1"
-#define BUNDLED_LD_PATH_CFG OPT_FIREFOX_DIR "/etc/ld-musl-x86_64.path"
-#define SYSTEM_LD_PATH_CFG  "/etc/ld-musl-x86_64.path"
+#if defined(__aarch64__)
+#define FIREFOX_WLF_NAME      "firefox-aarch64.wlf"
+#define BUNDLED_LD_MUSL       OPT_FIREFOX_DIR "/lib/ld-musl-aarch64.so.1"
+#define SYSTEM_LD_MUSL        "/lib/ld-musl-aarch64.so.1"
+#define SYSTEM_LIBC_MUSL      "/lib/libc.musl-aarch64.so.1"
+#define BUNDLED_LD_PATH_CFG   OPT_FIREFOX_DIR "/etc/ld-musl-aarch64.path"
+#define SYSTEM_LD_PATH_CFG    "/etc/ld-musl-aarch64.path"
+#define FALLBACK_WAYLAND_ALT  "/apps/arctian-wayland-aarch64.wlf"
+#define FALLBACK_BUSYBOX_ALT  "/apps/busybox-aarch64.wlf"
+#define FALLBACK_BUSYBOX_CALT "C:/apps/busybox-aarch64.wlf"
+#else
+#define FIREFOX_WLF_NAME      "firefox.wlf"
+#define BUNDLED_LD_MUSL       OPT_FIREFOX_DIR "/lib/ld-musl-x86_64.so.1"
+#define SYSTEM_LD_MUSL        "/lib/ld-musl-x86_64.so.1"
+#define SYSTEM_LIBC_MUSL      "/lib/libc.musl-x86_64.so.1"
+#define BUNDLED_LD_PATH_CFG   OPT_FIREFOX_DIR "/etc/ld-musl-x86_64.path"
+#define SYSTEM_LD_PATH_CFG    "/etc/ld-musl-x86_64.path"
+#endif
 
 #define ARCFX_MAGIC         "ARCFX1\0\0"
 #define WLF_SIG_MAGIC       "ASG1"
@@ -301,17 +314,28 @@ static int find_embedded_tar(int fd, uint64_t *tar_off_out, uint64_t *tar_sz_out
 
 static int open_self_wlf(int argc, char **argv,
                          uint64_t *tar_off_out, uint64_t *tar_sz_out) {
-    const char *candidates[6];
+    const char *candidates[10];
     int n = 0;
 
     candidates[n++] = "/proc/self/exe";
     if (argc > 0 && argv && argv[0] && argv[0][0]) {
         candidates[n++] = argv[0];
     }
+#if defined(__aarch64__)
+    candidates[n++] = "/apps/firefox-aarch64.wlf";
+    candidates[n++] = "C:/apps/firefox-aarch64.wlf";
+    candidates[n++] = "/apps/firefox.wlf";
+    candidates[n++] = "C:/apps/firefox.wlf";
+    candidates[n++] = "/indirilenler/firefox-aarch64.wlf";
+    candidates[n++] = "/indirilenler/firefox.wlf";
+    candidates[n++] = "/belgeler/firefox-aarch64.wlf";
+    candidates[n++] = "/belgeler/firefox.wlf";
+#else
     candidates[n++] = "/apps/firefox.wlf";
     candidates[n++] = "C:/apps/firefox.wlf";
     candidates[n++] = "/indirilenler/firefox.wlf";
     candidates[n++] = "/belgeler/firefox.wlf";
+#endif
 
     for (int i = 0; i < n; i++) {
         int fd = open(candidates[i], O_RDONLY);
@@ -333,6 +357,10 @@ static int run_tar_extract(aui_win_t *win, int has_ui) {
         char *bb_argv[] = {
             "busybox", "tar", "-xzf", TMP_TAR_PATH, "-C", OPT_FIREFOX_DIR, NULL
         };
+#if defined(__aarch64__)
+        execve(FALLBACK_BUSYBOX_ALT, bb_argv, environ);
+        execve(FALLBACK_BUSYBOX_CALT, bb_argv, environ);
+#endif
         execve("/apps/busybox.wlf", bb_argv, environ);
         execve("C:/apps/busybox.wlf", bb_argv, environ);
         execve("/bin/busybox", bb_argv, environ);
@@ -418,7 +446,7 @@ static int install_embedded_runtime_if_needed(int argc, char **argv) {
         fprintf(stderr, "[firefox_launcher] ARCFX1 embedded runtime not found!\n");
         draw_progress_ui(&win, has_ui, 100,
                          "Hata: Gömülü Firefox arşivi bulunamadı!",
-                         "firefox.wlf içinde ARCFX1 bloğu eksik", 1);
+                         FIREFOX_WLF_NAME " içinde ARCFX1 bloğu eksik", 1);
         if (has_ui) {
             usleep(2500000);
             aui_close(&win);
@@ -592,6 +620,10 @@ static void start_wayland_compositor_if_needed(void) {
     struct stat st;
     if (stat(BUNDLED_WAYLAND_BIN, &st) == 0) {
         comp_bin = BUNDLED_WAYLAND_BIN;
+#if defined(__aarch64__)
+    } else if (stat(FALLBACK_WAYLAND_ALT, &st) == 0) {
+        comp_bin = FALLBACK_WAYLAND_ALT;
+#endif
     } else if (stat(FALLBACK_WAYLAND, &st) == 0) {
         comp_bin = FALLBACK_WAYLAND;
     } else {

@@ -1,13 +1,38 @@
 #include "kernel.h"
 #include "net.h"
+#ifdef __x86_64__
 #include "pci.h"
 #include "virtio_net.h"
 #include "wifi.h"
 #include "usb_net.h"
+#endif
 #include "serial.h"
 #include "sync.h"
 #include "sched.h"
 #include <string.h>
+
+#ifdef __aarch64__
+#ifndef NET_TYPE_WIFI
+#define NET_TYPE_WIFI  2
+#endif
+#ifndef NET_TYPE_GENET
+#define NET_TYPE_GENET 10
+#endif
+
+extern int  genet_rpi4_present(void);
+extern int  genet_rpi4_link_up(void);
+extern void genet_rpi4_get_mac(uint8_t mac_out[6]);
+extern int  brcm_wifi_hw_present(void);
+extern void brcm_wifi_get_mac(uint8_t mac_out[6]);
+
+extern bool arm64_genet_drv_send(void *ctx, const uint8_t *data, uint16_t length);
+extern bool arm64_genet_drv_has(void *ctx);
+extern bool arm64_genet_drv_recv(void *ctx, uint8_t *buf, uint16_t *length);
+extern bool arm64_wifi_drv_send(void *ctx, const uint8_t *data, uint16_t length);
+extern bool arm64_wifi_drv_has(void *ctx);
+extern bool arm64_wifi_drv_recv(void *ctx, uint8_t *buf, uint16_t *length);
+extern bool arm64_wifi_drv_link_up(void);
+#endif
 
 net_if_t net_if;
 
@@ -15,6 +40,7 @@ static net_driver_t net_drv;
 static bool s_net_ready = false;
 static spinlock_t s_net_tx_lock = { 0 };
 
+#ifdef __x86_64__
 extern void e1000_init(net_controller_t *nc);
 extern bool e1000_send_packet(void *ctx, const uint8_t *data, uint16_t length);
 extern bool e1000_receive_packet(void *ctx, uint8_t *buf, uint16_t *length);
@@ -129,6 +155,7 @@ bool net_register_usb(void *ctx,
     serial_puts("[net] usb-net standby (mevcut baglanti etkin)\n");
     return false;
 }
+#endif
 
 void net_init(void) {
     net_if.valid = false;
@@ -149,6 +176,7 @@ void net_init(void) {
 
     kernel_debug("NET: Ag sistemi baslatiliyor...");
 
+#ifdef __x86_64__
     net_cand_t best;
     memset(&best, 0, sizeof(best));
     best.drv.type = -1;
@@ -312,6 +340,35 @@ void net_init(void) {
     /* Kablolu link yoksa USB CDC-ECM / RNDIS tether ve USB Wi-Fi cihazlarini tara */
     usb_net_scan();
     usb_wifi_scan_bus();
+#elif defined(__aarch64__)
+    if (genet_rpi4_present() && (genet_rpi4_link_up() || !brcm_wifi_hw_present())) {
+        net_drv.type           = NET_TYPE_GENET;
+        net_drv.driver_ctx     = &net_if;
+        net_drv.send_packet    = arm64_genet_drv_send;
+        net_drv.has_packet     = arm64_genet_drv_has;
+        net_drv.receive_packet = arm64_genet_drv_recv;
+        net_drv.poll_rx        = 0;
+        genet_rpi4_get_mac(net_if.mac);
+        net_if.valid = true;
+        serial_printf("[net] active=genet_rpi4 link=%d mac=%02X:%02X:%02X:%02X:%02X:%02X\n",
+                      genet_rpi4_link_up() ? 1 : 0,
+                      net_if.mac[0], net_if.mac[1], net_if.mac[2],
+                      net_if.mac[3], net_if.mac[4], net_if.mac[5]);
+    } else if (brcm_wifi_hw_present()) {
+        net_drv.type           = NET_TYPE_WIFI;
+        net_drv.driver_ctx     = &net_if;
+        net_drv.send_packet    = arm64_wifi_drv_send;
+        net_drv.has_packet     = arm64_wifi_drv_has;
+        net_drv.receive_packet = arm64_wifi_drv_recv;
+        net_drv.poll_rx        = 0;
+        brcm_wifi_get_mac(net_if.mac);
+        net_if.valid = true;
+        serial_printf("[net] active=brcm_wifi link=%d mac=%02X:%02X:%02X:%02X:%02X:%02X\n",
+                      arm64_wifi_drv_link_up() ? 1 : 0,
+                      net_if.mac[0], net_if.mac[1], net_if.mac[2],
+                      net_if.mac[3], net_if.mac[4], net_if.mac[5]);
+    }
+#endif
 
     if (net_drv.type == -1) {
         kernel_debug("NET: Ag karti sürücüsü yüklenemedi!");
@@ -413,6 +470,7 @@ const uint8_t *net_get_mac(void) {
 }
 
 uint32_t net_rand32(void) {
+#ifdef __x86_64__
     static int has_rdrand = -1;
     if (has_rdrand < 0) {
         uint32_t a, b, c, d;
@@ -428,6 +486,12 @@ uint32_t net_rand32(void) {
     }
     uint64_t tsc;
     __asm__ volatile("rdtsc" : "=A"(tsc));
+#elif defined(__aarch64__)
+    uint64_t tsc = 0;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(tsc));
+#else
+    uint64_t tsc = 0;
+#endif
     static uint64_t mix = 0x9E3779B97F4A7C15ull;
     mix ^= tsc + 0xA5A5A5A5A5A5A5A5ull;
     mix *= 0x100000001B3ull;
@@ -437,6 +501,7 @@ uint32_t net_rand32(void) {
 int net_driver_type(void) { return net_drv.type; }
 
 bool net_link_up(void) {
+#ifdef __x86_64__
     if (net_drv.type == NET_TYPE_VIRTIO) return virtio_net_link_up();
     if (net_drv.type == NET_TYPE_E1000) return e1000_link_up();
     if (net_drv.type == NET_TYPE_RTL8139) return true;
@@ -448,10 +513,14 @@ bool net_link_up(void) {
     if (net_drv.type == NET_TYPE_TULIP) return tulip_link_up();
     if (net_drv.type == NET_TYPE_WIFI) return wifi_up();
     if (net_drv.type == NET_TYPE_USB) return usb_net_link_up();
+#elif defined(__aarch64__)
+    if (net_drv.type == NET_TYPE_GENET) return genet_rpi4_link_up() != 0;
+    if (net_drv.type == NET_TYPE_WIFI) return arm64_wifi_drv_link_up();
+#endif
     return false;
 }
 
-#ifdef ARCTIAN_KERNEL_SELFTESTS
+#if defined(ARCTIAN_KERNEL_SELFTESTS) && defined(__x86_64__)
 int net_v11_selftest(void) {
     bool rtl_ok = (rtl8169_selftest_layout() == 0);
     bool e1000_ok = (e1000_selftest_64bit() == 0);

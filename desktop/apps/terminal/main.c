@@ -2044,9 +2044,16 @@ static void wf_run(const char *what) {
                 term_puts("Kurulamadi: "); term_puts(err); term_putc('\n');
                 return;
             }
-            for (int i = g_dyn_count - 1; i >= 0; i--) {
-                if (g_dyn[i].kind == 0) continue;
-                idx = i; break;
+            for (int i = 0; i < g_dyn_count; i++) {
+                if (g_dyn[i].kind != 0 && str_eq(g_dyn[i].fname, p)) {
+                    idx = i; break;
+                }
+            }
+            if (idx < 0) {
+                for (int i = g_dyn_count - 1; i >= 0; i--) {
+                    if (g_dyn[i].kind == 0) continue;
+                    idx = i; break;
+                }
             }
         }
     }
@@ -3101,6 +3108,11 @@ static void cmd_dl(asi_t *asi, const char *arg) {
     term_puts(" ("); term_put_uint(len); term_puts(" bayt)\n");
 }
 
+#ifdef __aarch64__
+extern uint32_t arm64_el0_log_pos(void);
+extern uint32_t arm64_el0_log_read_since(uint32_t start_pos, char *out, uint32_t cap);
+#endif
+
 static void cmd_elfrun(asi_t *asi, const char *arg) {
     if (!asi || !asi->posix || !asi->posix->spawn_elf_path) {
         term_puts("POSIX/ELF64 yukleyici yok\n");
@@ -3141,7 +3153,28 @@ static void cmd_elfrun(asi_t *asi, const char *arg) {
     }
     argv[0] = full;
 
+#ifdef __aarch64__
+    uint32_t pos0 = arm64_el0_log_pos();
+#endif
     int pid = asi->posix->spawn_elf_path(full, argv, argc);
+#ifdef __aarch64__
+    {
+        static char el0_out[4096];
+        static char el0_clean[4096];
+        uint32_t n = arm64_el0_log_read_since(pos0, el0_out, (uint32_t)sizeof(el0_out));
+        uint32_t o = 0;
+        for (uint32_t k = 0; k < n && o + 1 < (uint32_t)sizeof(el0_clean); k++) {
+            if (el0_out[k] == '\033' && k + 1 < n && el0_out[k + 1] == '[') {
+                k += 2;
+                while (k < n && !(el0_out[k] >= '@' && el0_out[k] <= '~')) k++;
+                continue;
+            }
+            el0_clean[o++] = el0_out[k];
+        }
+        el0_clean[o] = '\0';
+        if (o > 0) term_puts(el0_clean);
+    }
+#endif
     if (pid < 0) {
         term_puts("ELF baslatilamadi: ");
         term_puts(full);
@@ -3547,8 +3580,15 @@ static void term_exec(asi_t *asi, const char *cmd) {
         term_puts("Kapatiliyor...\n"); term_flush();
         if (asi && asi->system && asi->system->shutdown) asi->system->shutdown();
     } else {
-        term_puts("Bilinmeyen komut: "); term_puts(name);
-        term_puts("  (help yazin)\n");
+        int tlen = 0;
+        while (cmd[tlen] && cmd[tlen] != ' ') tlen++;
+        if (tlen >= 5 && cmd[tlen - 4] == '.' && cmd[tlen - 3] == 'w' &&
+            cmd[tlen - 2] == 'l' && cmd[tlen - 1] == 'f') {
+            wf_run(cmd);
+        } else {
+            term_puts("Bilinmeyen komut: "); term_puts(name);
+            term_puts("  (help yazin)\n");
+        }
     }
     term_flush();
 }

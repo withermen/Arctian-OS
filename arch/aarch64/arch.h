@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "fdt.h"
 
 /* BCM2711 (Raspberry Pi 4 Model B Rev 1.4) Peripheral Map */
 #define BCM2711_PERIPH_BASE   0xFE000000UL
@@ -282,13 +283,31 @@ void *kcalloc(size_t nmemb, size_t size);
 void *krealloc(void *ptr, size_t new_size);
 void  heap_get_stats(size_t *total_out, size_t *used_out, size_t *free_out);
 
-/* EL0 POSIX syscall ABI & ELF64 loader (arch/aarch64/el0_posix.c) */
-int arm64_elf64_load_and_run(const void *elf_data, uint64_t elf_size, const char **argv, int argc);
-int el0_posix_selftest(void);
+/* EL0 POSIX syscall ABI, ELF64 & .wlf loader (arch/aarch64/el0_posix.c) */
+int      arm64_elf64_load_and_run(const void *elf_data, uint64_t elf_size, const char **argv, int argc);
+int      arm64_wlf_run_bytes(const uint8_t *wlf_data, uint32_t wlf_size, const char *argv0);
+int      arm64_wlf_run_bytes_argv(const uint8_t *wlf_data, uint32_t wlf_size, const char **argv, int argc);
+int      arm64_wlf_run_path(const char *path);
+int      arm64_wlf_run_path_argv(const char *path, const char **argv, int argc);
+uint32_t arm64_el0_log_pos(void);
+uint32_t arm64_el0_log_read_since(uint32_t start_pos, char *out, uint32_t cap);
+int      el0_posix_selftest(void);
 
-/* ASI backend & desktop entry (arch/aarch64/asi_arm64.c + desktop/main.c) */
-void *asi_arm64_init(void);
-void  arm64_input_inject_key(uint32_t cp);
+/* ASI backend & VFS helpers (arch/aarch64/asi_arm64.c + desktop/main.c) */
+void    *asi_arm64_init(void);
+int      arm64_vfs_ensure_dir(const char *path);
+int      arm64_vfs_seed_file(const char *path, const void *data, uint32_t size);
+int      arm64_vfs_stat(const char *path, uint32_t *size_out, int *is_dir_out);
+int      arm64_vfs_open_file(const char *path, int flags, char *norm_out, size_t norm_cap);
+int64_t  arm64_vfs_pread(const char *path, uint64_t offset, void *buf, size_t len);
+int64_t  arm64_vfs_pwrite(const char *path, uint64_t offset, const void *buf, size_t len);
+int      arm64_vfs_unlink(const char *path, int flags);
+int      arm64_vfs_mkdir(const char *path);
+int      arm64_vfs_truncate(const char *path, uint32_t new_size);
+int      arm64_vfs_rename(const char *from, const char *to);
+int      arm64_vfs_list_dir(const char *path, int idx, char *name_out, size_t name_cap, int *is_dir_out);
+uint32_t arm64_vfs_read_path(const char *path, void *buf, uint32_t size);
+void     arm64_input_inject_key(uint32_t cp);
 void  arm64_input_inject_mouse(int x, int y, int buttons, int scroll);
 void  arm64_input_set_mods(int ctrl, int shift, int alt, int win);
 void  arm64_input_poll(void);

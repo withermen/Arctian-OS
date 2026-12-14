@@ -4,32 +4,39 @@
 #define GPFSEL1               (BCM2711_GPIO_BASE + 0x04UL)
 #define GPIO_PUP_PDN_CNTRL0   (BCM2711_GPIO_BASE + 0xE4UL)
 
-#define UART0_DR              (BCM2711_UART0_BASE + 0x00UL)
-#define UART0_FR              (BCM2711_UART0_BASE + 0x18UL)
-#define UART0_IBRD            (BCM2711_UART0_BASE + 0x24UL)
-#define UART0_FBRD            (BCM2711_UART0_BASE + 0x28UL)
-#define UART0_LCRH            (BCM2711_UART0_BASE + 0x2CUL)
-#define UART0_CR              (BCM2711_UART0_BASE + 0x30UL)
-#define UART0_ICR             (BCM2711_UART0_BASE + 0x44UL)
+static uintptr_t s_uart_base = BCM2711_UART0_BASE;
+
+#define UART0_DR              (s_uart_base + 0x00UL)
+#define UART0_FR              (s_uart_base + 0x18UL)
+#define UART0_IBRD            (s_uart_base + 0x24UL)
+#define UART0_FBRD            (s_uart_base + 0x28UL)
+#define UART0_LCRH            (s_uart_base + 0x2CUL)
+#define UART0_CR              (s_uart_base + 0x30UL)
+#define UART0_ICR             (s_uart_base + 0x44UL)
 
 #define FR_RXFE               (1U << 4)
 #define FR_TXFF               (1U << 5)
 
 void uart_init(void) {
+    s_uart_base = (uintptr_t)fdt_get_uart0_base();
+    const fdt_info_t *fi = fdt_get_info();
+
     /* Disable PL011 before reconfiguring */
     mmio_write32(UART0_CR, 0U);
 
-    /* Configure GPIO14 (TXD0) & GPIO15 (RXD0) as ALT0 (0b100) */
-    uint32_t sel = mmio_read32(GPFSEL1);
-    sel &= ~((7U << 12) | (7U << 15));
-    sel |= ((4U << 12) | (4U << 15));
-    mmio_write32(GPFSEL1, sel);
+    if (fi->board == BOARD_RPI4 || fi->board == BOARD_GENERIC_ARM64) {
+        /* Configure GPIO14 (TXD0) & GPIO15 (RXD0) as ALT0 (0b100) */
+        uint32_t sel = mmio_read32(GPFSEL1);
+        sel &= ~((7U << 12) | (7U << 15));
+        sel |= ((4U << 12) | (4U << 15));
+        mmio_write32(GPFSEL1, sel);
 
-    /* BCM2711 pull-up/down: GPIO14 none (0), GPIO15 pull-up (1) */
-    uint32_t pup = mmio_read32(GPIO_PUP_PDN_CNTRL0);
-    pup &= ~((3U << 28) | (3U << 30));
-    pup |= (1U << 30);
-    mmio_write32(GPIO_PUP_PDN_CNTRL0, pup);
+        /* BCM2711 pull-up/down: GPIO14 none (0), GPIO15 pull-up (1) */
+        uint32_t pup = mmio_read32(GPIO_PUP_PDN_CNTRL0);
+        pup &= ~((3U << 28) | (3U << 30));
+        pup |= (1U << 30);
+        mmio_write32(GPIO_PUP_PDN_CNTRL0, pup);
+    }
 
     /* Clear pending interrupts */
     mmio_write32(UART0_ICR, 0x7FFU);

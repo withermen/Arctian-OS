@@ -101,7 +101,9 @@ DESKTOP_INCLUDES = $(CORE_INCLUDES) -Ilib/gfx -Idesktop -Idesktop/port -Idesktop
 # `find build` kullanildiginda SDK emulatorunun (build/emu) kendi dizinine
 # GORE yazilmis .d dosyalari da iceri aliniyor ve make
 # "No rule to make target ../../desktop/port/lv_port.c" hatasiyla duruyordu.
+ifneq ($(and $(MAKECMDGOALS),$(if $(filter-out rpi4 rpi4-img qemu-rpi4,$(MAKECMDGOALS)),,1)),1)
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
+endif
 
 LIB_SRCS = lib/core/util.c lib/core/console.c lib/core/printf.c lib/core/alloc.c \
            lib/core/sbio.c lib/core/klog.c lib/core/diag.c \
@@ -428,6 +430,7 @@ clean:
 # --- Raspberry Pi 4 (BCM2711 AArch64) --------------------------------------
 AARCH64_CC      ?= aarch64-linux-gnu-gcc
 AARCH64_LD      ?= aarch64-linux-gnu-ld
+AARCH64_AR      ?= aarch64-linux-gnu-ar
 AARCH64_OBJCOPY ?= aarch64-linux-gnu-objcopy
 AARCH64_LIBGCC   = $(shell $(AARCH64_CC) -print-libgcc-file-name)
 
@@ -443,13 +446,20 @@ RPI4_BASE_CFLAGS = -std=gnu11 -ffreestanding -nostdlib -nostartfiles -nodefaultl
                    -fno-pic -fno-asynchronous-unwind-tables -fno-stack-protector \
                    -DNDEBUG -MMD -MP $(VERSION_CFLAGS) $(EXTRA_CFLAGS)
 RPI4_CFLAGS      = $(RPI4_BASE_CFLAGS) -Wall -Wextra -Werror -O2 \
-                   -I$(RPI4_DIR) -Iinclude/arctian -Ilib/core
+                   -I$(RPI4_DIR) -Iinclude/arctian -Ilib/core \
+                   -Ikernel_plus/net -Ikernel_plus/tls -Ikernel_plus/drivers \
+                   -Ikernel_plus/system -Ilib/drivers -Ilib/fs
 RPI4_DSK_CFLAGS  = $(RPI4_BASE_CFLAGS) -Wall -Wextra -O2 $(DESKTOP_INCLUDES)
 
 RPI4_C_SRCS     = $(sort $(wildcard $(RPI4_DIR)/*.c))
 RPI4_S_SRCS     = $(sort $(wildcard $(RPI4_DIR)/*.S))
+RPI4_DIAG_WLF   = $(wildcard $(OUT_DIR)/wlf/rpi_diag-aarch64.wlf)
+RPI4_MUSL_SO    = $(wildcard /tmp/arm64_musl/lib/ld-musl-aarch64.so.1)
+RPI4_HELLO_DYN  = $(wildcard /tmp/hello_dyn_arm64.elf)
 RPI4_ARCH_OBJS  = $(patsubst $(RPI4_DIR)/%.c,$(RPI4_OBJ_DIR)/arch/%.o,$(RPI4_C_SRCS)) \
-                  $(patsubst $(RPI4_DIR)/%.S,$(RPI4_OBJ_DIR)/arch/%.o,$(RPI4_S_SRCS))
+                  $(patsubst $(RPI4_DIR)/%.S,$(RPI4_OBJ_DIR)/arch/%.o,$(RPI4_S_SRCS)) \
+                  $(RPI4_OBJ_DIR)/arch/rpi_diag_wlf_blob.o \
+                  $(RPI4_OBJ_DIR)/arch/el0_musl_blobs.o
 
 RPI4_ASSET_OBJS :=
 define RPI4_BIN2C_ASSET
@@ -484,13 +494,53 @@ RPI4_DSK_OBJS   = $(patsubst %.c,$(RPI4_OBJ_DIR)/%.o,$(DESKTOP_C)) \
                   $(patsubst %.c,$(RPI4_OBJ_DIR)/%.o,$(LVGL_C)) \
                   $(RPI4_ASSET_OBJS) $(RPI4_APP_OBJS) $(RPI4_APPS_REG_OBJ)
 
-RPI4_OBJS       = $(RPI4_ARCH_OBJS) $(RPI4_DSK_OBJS)
+RPI4_NET_C      = $(wildcard kernel_plus/net/*.c) \
+                  $(wildcard kernel_plus/tls/*.c) \
+                  kernel_plus/drivers/net.c \
+                  lib/drivers/netdev.c \
+                  lib/crypto/mbedtls_port.c
+RPI4_NET_OBJS   = $(patsubst %.c,$(RPI4_OBJ_DIR)/%.o,$(RPI4_NET_C))
 
--include $(shell find $(RPI4_OBJ_DIR) -name '*.d' 2>/dev/null)
+RPI4_MBEDTLS_OBJS   = $(patsubst $(MBEDTLS_DIR)/library/%.c,$(RPI4_OBJ_DIR)/mbedtls/%.o,$(MBEDTLS_SRCS))
+RPI4_MBEDTLS_LIB    = $(RPI4_OBJ_DIR)/mbedtls/libmbedtls.a
+RPI4_MBEDTLS_CFLAGS = $(filter-out -Wall -Wextra,$(RPI4_BASE_CFLAGS)) -O2 -w -I$(MBEDTLS_DIR)/include
+
+RPI4_OBJS       = $(RPI4_ARCH_OBJS) $(RPI4_DSK_OBJS) $(RPI4_NET_OBJS)
+
+ifneq ($(filter rpi4 rpi4-img qemu-rpi4,$(MAKECMDGOALS)),)
+-include $(shell find $(RPI4_OBJ_DIR)/arch $(RPI4_OBJ_DIR)/kernel_plus $(RPI4_OBJ_DIR)/lib $(RPI4_OBJ_DIR)/mbedtls -name '*.d' 2>/dev/null)
+endif
 
 .PHONY: rpi4 rpi4-img qemu-rpi4
 
-$(RPI4_OBJ_DIR)/arch/%.o: $(RPI4_DIR)/%.c $(RPI4_DIR)/arch.h $(RPI4_DIR)/font8x16.h
+$(RPI4_OBJ_DIR)/arch/rpi_diag_wlf_blob.c: $(RPI4_DIAG_WLF) tools/bin2c.py
+	@mkdir -p $(dir $@)
+	@if [ -n "$(RPI4_DIAG_WLF)" ]; then \
+	    python3 tools/bin2c.py $(RPI4_DIAG_WLF) $@ g_rpi_diag_wlf; \
+	else \
+	    printf 'const unsigned char g_rpi_diag_wlf[] = {0};\nconst unsigned int g_rpi_diag_wlf_len = 0;\n' > $@; \
+	fi
+
+$(RPI4_OBJ_DIR)/arch/rpi_diag_wlf_blob.o: $(RPI4_OBJ_DIR)/arch/rpi_diag_wlf_blob.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_CFLAGS) -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/arch/el0_musl_blobs.c: $(RPI4_MUSL_SO) $(RPI4_HELLO_DYN) tools/bin2c.py
+	@mkdir -p $(dir $@)
+	@if [ -n "$(RPI4_MUSL_SO)" ] && [ -n "$(RPI4_HELLO_DYN)" ]; then \
+	    python3 tools/bin2c.py $(RPI4_MUSL_SO) $@.so.tmp g_el0_ld_musl && \
+	    python3 tools/bin2c.py $(RPI4_HELLO_DYN) $@.dyn.tmp g_el0_hello_dyn && \
+	    cat $@.so.tmp $@.dyn.tmp > $@ && \
+	    rm -f $@.so.tmp $@.dyn.tmp; \
+	else \
+	    printf 'const unsigned char g_el0_ld_musl[] = {0};\nconst unsigned int g_el0_ld_musl_len = 0;\nconst unsigned char g_el0_hello_dyn[] = {0};\nconst unsigned int g_el0_hello_dyn_len = 0;\n' > $@; \
+	fi
+
+$(RPI4_OBJ_DIR)/arch/el0_musl_blobs.o: $(RPI4_OBJ_DIR)/arch/el0_musl_blobs.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(RPI4_CFLAGS) -c -o $@ $<
+
+$(RPI4_OBJ_DIR)/arch/%.o: $(RPI4_DIR)/%.c $(RPI4_DIR)/arch.h $(RPI4_DIR)/fdt.h $(RPI4_DIR)/font8x16.h
 	@mkdir -p $(dir $@)
 	$(AARCH64_CC) $(RPI4_CFLAGS) -c -o $@ $<
 
@@ -534,9 +584,17 @@ $(RPI4_OBJ_DIR)/apps/%.o: desktop/apps/%/main.c
 	@mkdir -p $(dir $@)
 	$(AARCH64_CC) $(RPI4_DSK_CFLAGS) -Dapp_entry=app_$*_entry -c -o $@ $<
 
-$(RPI4_ELF): $(RPI4_OBJS) $(RPI4_DIR)/linker.ld
+$(RPI4_OBJ_DIR)/mbedtls/%.o: $(MBEDTLS_DIR)/library/%.c
 	@mkdir -p $(dir $@)
-	$(AARCH64_LD) -nostdlib --no-warn-rwx-segments --wrap=lv_obj_send_event -T $(RPI4_DIR)/linker.ld -o $@ $(RPI4_OBJS) $(AARCH64_LIBGCC)
+	$(AARCH64_CC) $(RPI4_MBEDTLS_CFLAGS) -c -o $@ $<
+
+$(RPI4_MBEDTLS_LIB): $(RPI4_MBEDTLS_OBJS)
+	@mkdir -p $(dir $@)
+	$(AARCH64_AR) rcs $@ $^
+
+$(RPI4_ELF): $(RPI4_OBJS) $(RPI4_MBEDTLS_LIB) $(RPI4_DIR)/linker.ld
+	@mkdir -p $(dir $@)
+	$(AARCH64_LD) -nostdlib --no-warn-rwx-segments --wrap=lv_obj_send_event -T $(RPI4_DIR)/linker.ld -o $@ $(RPI4_OBJS) $(RPI4_MBEDTLS_LIB) $(AARCH64_LIBGCC)
 
 $(RPI4_KERNEL): $(RPI4_ELF)
 	$(AARCH64_OBJCOPY) -O binary $< $@

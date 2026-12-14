@@ -10,53 +10,178 @@ typedef struct pt_regs_arm64 {
     uint64_t sp_el0;     /* offset 248 */
     uint64_t elr_el1;    /* offset 256 */
     uint64_t spsr_el1;   /* offset 264 */
+    uint64_t tpidr_el0;  /* offset 272 */
+    uint64_t __pad;      /* offset 280 (16-byte stack alignment) */
 } pt_regs_arm64_t;
 
-_Static_assert(sizeof(pt_regs_arm64_t) == 272, "pt_regs_arm64_t must be 272 bytes");
-_Static_assert(offsetof(pt_regs_arm64_t, sp_el0)   == 248, "sp_el0 offset mismatch");
-_Static_assert(offsetof(pt_regs_arm64_t, elr_el1)  == 256, "elr_el1 offset mismatch");
-_Static_assert(offsetof(pt_regs_arm64_t, spsr_el1) == 264, "spsr_el1 offset mismatch");
+_Static_assert(sizeof(pt_regs_arm64_t) == 288, "pt_regs_arm64_t must be 288 bytes");
+_Static_assert(offsetof(pt_regs_arm64_t, sp_el0)    == 248, "sp_el0 offset mismatch");
+_Static_assert(offsetof(pt_regs_arm64_t, elr_el1)   == 256, "elr_el1 offset mismatch");
+_Static_assert(offsetof(pt_regs_arm64_t, spsr_el1)  == 264, "spsr_el1 offset mismatch");
+_Static_assert(offsetof(pt_regs_arm64_t, tpidr_el0) == 272, "tpidr_el0 offset mismatch");
 
 /* Linux AArch64 (asm-generic/unistd.h) syscall numbers */
-#define NR_io_setup         0
-#define NR_ioctl            29
-#define NR_openat           56
-#define NR_close            57
-#define NR_lseek            62
-#define NR_read             63
-#define NR_write            64
-#define NR_writev           66
-#define NR_newfstatat       79
-#define NR_fstat            80
-#define NR_exit             93
-#define NR_exit_group       94
-#define NR_set_tid_address  96
-#define NR_clock_gettime    113
-#define NR_rt_sigaction     134
-#define NR_rt_sigprocmask   135
-#define NR_uname            160
-#define NR_getpid           172
-#define NR_getuid           174
-#define NR_geteuid          175
-#define NR_getgid           176
-#define NR_getegid          177
-#define NR_gettid           178
-#define NR_brk              214
-#define NR_munmap           215
-#define NR_mmap             222
-#define NR_mprotect         226
-#define NR_getrandom        278
+#define NR_io_setup          0
+#define NR_getcwd            17
+#define NR_eventfd2          19
+#define NR_epoll_create1     20
+#define NR_epoll_ctl         21
+#define NR_epoll_pwait       22
+#define NR_dup               23
+#define NR_dup3              24
+#define NR_fcntl             25
+#define NR_ioctl             29
+#define NR_mkdirat           34
+#define NR_unlinkat          35
+#define NR_ftruncate         46
+#define NR_fallocate         47
+#define NR_faccessat         48
+#define NR_chdir             49
+#define NR_fchdir            50
+#define NR_openat            56
+#define NR_close             57
+#define NR_pipe2             59
+#define NR_getdents64        61
+#define NR_lseek             62
+#define NR_read              63
+#define NR_write             64
+#define NR_readv             65
+#define NR_writev            66
+#define NR_pread64           67
+#define NR_pwrite64          68
+#define NR_ppoll             73
+#define NR_readlinkat        78
+#define NR_newfstatat        79
+#define NR_fstat             80
+#define NR_exit              93
+#define NR_exit_group        94
+#define NR_set_tid_address   96
+#define NR_futex             98
+#define NR_set_robust_list   99
+#define NR_get_robust_list   100
+#define NR_nanosleep         101
+#define NR_clock_gettime     113
+#define NR_clock_getres      114
+#define NR_clock_nanosleep   115
+#define NR_sched_getaffinity 123
+#define NR_kill              129
+#define NR_tkill             130
+#define NR_tgkill            131
+#define NR_sigaltstack       132
+#define NR_rt_sigaction      134
+#define NR_rt_sigprocmask    135
+#define NR_getresuid         148
+#define NR_getresgid         150
+#define NR_uname             160
+#define NR_prctl             167
+#define NR_getpid            172
+#define NR_getppid           173
+#define NR_getuid            174
+#define NR_geteuid           175
+#define NR_getgid            176
+#define NR_getegid           177
+#define NR_gettid            178
+#define NR_sysinfo           179
+#define NR_socket            198
+#define NR_socketpair        199
+#define NR_bind              200
+#define NR_listen            201
+#define NR_accept            202
+#define NR_connect           203
+#define NR_getsockname       204
+#define NR_getpeername       205
+#define NR_sendto            206
+#define NR_recvfrom          207
+#define NR_setsockopt        208
+#define NR_getsockopt        209
+#define NR_shutdown          210
+#define NR_sendmsg           211
+#define NR_recvmsg           212
+#define NR_brk               214
+#define NR_munmap            215
+#define NR_clone             220
+#define NR_mmap              222
+#define NR_mprotect          226
+#define NR_madvise           233
+#define NR_accept4           242
+#define NR_renameat2         276
+#define NR_getrandom         278
+#define NR_memfd_create      279
+#define NR_statx             291
+#define NR_rseq              293
+#define NR_faccessat2        439
+#define NR_epoll_pwait2      441
 
 /* POSIX / Linux errno values */
-#define EL0_EPERM   1
-#define EL0_ENOENT  2
-#define EL0_EBADF   9
-#define EL0_ENOMEM  12
-#define EL0_EFAULT  14
-#define EL0_EINVAL  22
-#define EL0_ENOTTY  25
-#define EL0_ESPIPE  29
-#define EL0_ENOSYS  38
+#define EL0_EPERM        1
+#define EL0_ENOENT       2
+#define EL0_ESRCH        3
+#define EL0_EINTR        4
+#define EL0_EIO          5
+#define EL0_EBADF        9
+#define EL0_EAGAIN       11
+#define EL0_EWOULDBLOCK  11
+#define EL0_ENOMEM       12
+#define EL0_EACCES       13
+#define EL0_EFAULT       14
+#define EL0_EEXIST       17
+#define EL0_ENOTDIR      20
+#define EL0_EISDIR       21
+#define EL0_EINVAL       22
+#define EL0_EMFILE       24
+#define EL0_ENOTTY       25
+#define EL0_ENOSPC       28
+#define EL0_ESPIPE       29
+#define EL0_EPIPE        32
+#define EL0_ERANGE       34
+#define EL0_ENOSYS       38
+#define EL0_ENOTSOCK        88
+#define EL0_EDESTADDRREQ    89
+#define EL0_EMSGSIZE        90
+#define EL0_EPROTONOSUPPORT 93
+#define EL0_ESOCKTNOSUPPORT 94
+#define EL0_EOPNOTSUPP      95
+#define EL0_EAFNOSUPPORT    97
+#define EL0_EADDRINUSE      98
+#define EL0_EADDRNOTAVAIL   99
+#define EL0_ENETUNREACH     101
+#define EL0_ECONNRESET      104
+#define EL0_EISCONN         106
+#define EL0_ENOTCONN        107
+#define EL0_ETIMEDOUT       110
+#define EL0_ECONNREFUSED    111
+#define EL0_EALREADY        114
+#define EL0_EINPROGRESS     115
+
+#define EL0_SOCK_STREAM     1
+#define EL0_SOCK_DGRAM      2
+#define EL0_IPPROTO_IP      0
+#define EL0_IPPROTO_TCP     6
+#define EL0_IPPROTO_UDP     17
+#define EL0_MSG_DONTWAIT    0x40
+#define EL0_CLONE_VM        0x00000100ULL
+#define EL0_CLONE_THREAD    0x00010000ULL
+
+/* Linux AArch64 openat / lseek / unlinkat / fcntl flags */
+#define EL0_O_ACCMODE   0x0003
+#define EL0_O_RDONLY    0x0000
+#define EL0_O_WRONLY    0x0001
+#define EL0_O_RDWR      0x0002
+#define EL0_O_CREAT     0100
+#define EL0_O_EXCL      0200
+#define EL0_O_TRUNC     01000
+#define EL0_O_APPEND    02000
+#define EL0_O_NONBLOCK  04000
+#define EL0_O_DIRECTORY 040000
+#define EL0_O_NOFOLLOW  0100000
+#define EL0_O_CLOEXEC   02000000
+#define EL0_O_PATH      010000000
+#define EL0_FD_CLOEXEC  1
+#define EL0_AT_REMOVEDIR  0x200
+#define EL0_AT_EMPTY_PATH 0x1000
+#define EL0_SEEK_SET    0
+#define EL0_SEEK_CUR    1
+#define EL0_SEEK_END    2
 
 /* ELF64 types & constants */
 #define EL0_EI_NIDENT    16
@@ -66,10 +191,12 @@ _Static_assert(offsetof(pt_regs_arm64_t, spsr_el1) == 264, "spsr_el1 offset mism
 #define EL0_ELFDATA2LSB  1
 #define EL0_ET_EXEC      2
 #define EL0_ET_DYN       3
+#define EL0_EM_X86_64    62
 #define EL0_EM_AARCH64   183
 
 #define EL0_PT_NULL      0
 #define EL0_PT_LOAD      1
+#define EL0_PT_INTERP    3
 #define EL0_PT_PHDR      6
 
 #define EL0_PF_X         1U
@@ -89,6 +216,7 @@ _Static_assert(offsetof(pt_regs_arm64_t, spsr_el1) == 264, "spsr_el1 offset mism
 #define EL0_AT_GID       13ULL
 #define EL0_AT_EGID      14ULL
 #define EL0_AT_CLKTCK    17ULL
+#define EL0_AT_SECURE    23ULL
 #define EL0_AT_RANDOM    25ULL
 #define EL0_AT_EXECFN    31ULL
 
@@ -127,9 +255,13 @@ _Static_assert(sizeof(el0_elf64_phdr_t) == 56, "Elf64_Phdr size");
 int  arm64_enter_el0(uint64_t entry, uint64_t user_sp, uint64_t user_ttbr0);
 void arm64_exit_el0(int status) __attribute__((noreturn));
 
-/* C trap dispatcher & ELF64 loader */
+/* C trap dispatcher, ELF64 & .wlf loader */
 void arm64_el0_sync_handler(pt_regs_arm64_t *regs);
 int  arm64_elf64_load_and_run(const void *elf_data, uint64_t elf_size, const char **argv, int argc);
+int  arm64_wlf_run_bytes(const uint8_t *wlf_data, uint32_t wlf_size, const char *argv0);
+int  arm64_wlf_run_bytes_argv(const uint8_t *wlf_data, uint32_t wlf_size, const char **argv, int argc);
+int  arm64_wlf_run_path(const char *path);
+int  arm64_wlf_run_path_argv(const char *path, const char **argv, int argc);
 int  el0_posix_selftest(void);
 
 #endif /* ARCTIAN_AARCH64_EL0_POSIX_H */

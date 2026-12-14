@@ -8,6 +8,7 @@
 
 /* ---------------- eksik libc fonksiyonlari ---------------- */
 
+#ifndef __aarch64__
 void *memmove(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
     const unsigned char *s = (const unsigned char *)src;
@@ -19,6 +20,7 @@ void *memmove(void *dst, const void *src, size_t n) {
     }
     return dst;
 }
+#endif
 
 int strncmp(const char *a, const char *b, size_t n) {
     for (size_t i = 0; i < n; i++) {
@@ -174,6 +176,7 @@ int printf(const char *fmt, ...) { (void)fmt; return 0; }
 
 /* ---------------- bellek (buffer alloc init oncesi kullanilir) ---------------- */
 
+#ifndef __aarch64__
 void *calloc(size_t nmemb, size_t size) {
     if (size != 0 && nmemb > (size_t)-1 / size) return 0; /* carpma tasmasi */
     size_t total = nmemb * size;
@@ -201,12 +204,24 @@ void *realloc(void *p, size_t size) {
     kfree(p);
     return np;
 }
+#endif
 
-void exit(int code) { (void)code; for (;;) __asm__ volatile("hlt"); }
-void abort(void) { for (;;) __asm__ volatile("hlt"); }
+static inline void port_halt_loop(void) {
+#ifdef __x86_64__
+    for (;;) __asm__ volatile("hlt");
+#elif defined(__aarch64__)
+    for (;;) __asm__ volatile("wfi");
+#else
+    for (;;) {}
+#endif
+}
 
-/* ---------------- donanim entropisi (RDRAND / TSC) ---------------- */
+void exit(int code) { (void)code; port_halt_loop(); }
+void abort(void) { port_halt_loop(); }
 
+/* ---------------- donanim entropisi (RDRAND / TSC / CNTVCT) ---------------- */
+
+#ifdef __x86_64__
 static int g_rdrand_supported = -1;
 
 static int cpu_has_rdrand(void) {
@@ -222,15 +237,19 @@ static int rdrand64(uint64_t *out) {
     __asm__ volatile("rdrand %0; setc %1" : "=r"(*out), "=qm"(ok));
     return ok;
 }
+#endif
 
 int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen) {
     (void)data;
+#ifdef __x86_64__
     if (g_rdrand_supported < 0) g_rdrand_supported = cpu_has_rdrand();
+#endif
 
     size_t i = 0;
     uint64_t tsc = 0;
     while (i < len) {
         uint64_t v;
+#ifdef __x86_64__
         if (g_rdrand_supported && rdrand64(&v)) {
             /* ok */
         } else {
@@ -239,6 +258,16 @@ int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t 
             v = tsc ^ ((uint64_t)(uintptr_t)output << 17) ^ ((uint64_t)i * 0x9E3779B97F4A7C15ull);
             v ^= v << 13; v ^= v >> 7; v ^= v << 17;
         }
+#elif defined(__aarch64__)
+        __asm__ volatile("mrs %0, cntvct_el0" : "=r"(tsc));
+        v = tsc ^ ((uint64_t)(uintptr_t)output << 17) ^ ((uint64_t)i * 0x9E3779B97F4A7C15ull);
+        v ^= v >> 30; v *= 0xbf58476d1ce4e5b9ull;
+        v ^= v >> 27; v *= 0x94d049bb133111ebull;
+        v ^= v >> 31;
+#else
+        tsc++;
+        v = tsc ^ ((uint64_t)(uintptr_t)output << 17);
+#endif
         for (int b = 0; b < 8 && i < len; b++, i++) output[i] = (unsigned char)(v >> (b * 8));
     }
     if (olen) *olen = len;

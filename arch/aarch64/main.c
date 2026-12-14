@@ -44,10 +44,21 @@ static void cmd_info(void) {
     __asm__ volatile("mrs %0, CurrentEL" : "=r"(cur_el));
 
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    rpi4_printf("Arctian OS 1.5.0 (Raspberry Pi 4 / BCM2711 AArch64)\n");
+    const fdt_info_t *fi = fdt_get_info();
+    rpi4_printf("Arctian OS 1.5.0 (%s AArch64)\n", fdt_board_display_name(fi->board));
     rpi4_printf("  CurrentEL : EL%lu  MIDR=0x%08lx  MPIDR=0x%08lx\n",
                 (cur_el >> 2) & 3ULL, midr & 0xFFFFFFFFULL, mpidr & 0xFFFFFFFFULL);
-    rpi4_printf("  Board Rev : 0x%08x  DTB=0x%016lx\n", hi->board_rev, g_dtb_ptr);
+    rpi4_printf("  Board     : %s  Rev=0x%08x  DTB=0x%016lx (%s)\n",
+                fi->board_name, hi->board_rev, g_dtb_ptr,
+                fi->valid ? "FDT v17" : "fallback");
+    rpi4_printf("  Model     : %s\n", fi->model[0] ? fi->model : "n/a");
+    if (fi->has_mem && fi->mem_size > 0ULL) {
+        rpi4_printf("  FDT Mem   : base=0x%lx  size=0x%lx (%lu MB)\n",
+                    fi->mem_base, fi->mem_size, fi->mem_size / (1024ULL * 1024ULL));
+    }
+    if (fi->bootargs[0] != '\0') {
+        rpi4_printf("  Bootargs  : %s\n", fi->bootargs);
+    }
     rpi4_printf("  Timer     : %lu Hz  Uptime=%lu ms\n",
                 timer_freq(), timer_uptime_ms());
     rpi4_printf("  GIC-400   : IIDR=0x%08x  TYPER=0x%08x (%u IRQs)\n",
@@ -131,8 +142,18 @@ static void cmd_mem(void) {
     }
 }
 
+static void cmd_wlf(const char *arg) {
+    while (*arg == ' ') arg++;
+    if (!*arg) {
+        rpi4_printf("Usage: wlf <path.wlf> (e.g. wlf /apps/rpi_diag.wlf)\n");
+        return;
+    }
+    int rc = arm64_wlf_run_path(arg);
+    rpi4_printf("[wlf] '%s' -> exit=%d\n", arg, rc);
+}
+
 static void cmd_help(void) {
-    rpi4_printf("Commands: help, info, hdmi, net, usb, mem, reboot\n");
+    rpi4_printf("Commands: help, info, hdmi, net, usb, mem, wlf <path>, reboot\n");
 }
 
 static void run_shell(void) {
@@ -159,6 +180,8 @@ static void run_shell(void) {
                     cmd_usb();
                 } else if (kstrcmp(line, "mem") == 0) {
                     cmd_mem();
+                } else if (kstrncmp(line, "wlf", 3) == 0 && (line[3] == '\0' || line[3] == ' ')) {
+                    cmd_wlf(line + 3);
                 } else if (kstrcmp(line, "reboot") == 0) {
                     rpi4_reboot();
                 } else {
@@ -183,20 +206,59 @@ static void run_shell(void) {
     }
 }
 
+static void log_fdt_summary(int to_hdmi) {
+    const fdt_info_t *fi = fdt_get_info();
+    if (to_hdmi) {
+        hdmi_printf("[fdt] board=%s (%s) model=%s mem=",
+                    fi->board_name, fdt_board_display_name(fi->board),
+                    fi->model[0] ? fi->model : "n/a");
+        if (fi->has_mem && fi->mem_size > 0ULL) {
+            hdmi_printf("0x%lx+0x%lx(%luMB)",
+                        fi->mem_base, fi->mem_size, fi->mem_size / (1024ULL * 1024ULL));
+        } else {
+            hdmi_printf("n/a");
+        }
+        hdmi_printf(" uart0=0x%lx gicd=0x%lx\n", fi->uart0_base, fi->gicd_base);
+    } else {
+        uart_printf("[fdt] board=%s (%s) model=%s mem=",
+                    fi->board_name, fdt_board_display_name(fi->board),
+                    fi->model[0] ? fi->model : "n/a");
+        if (fi->has_mem && fi->mem_size > 0ULL) {
+            uart_printf("0x%lx+0x%lx(%luMB)",
+                        fi->mem_base, fi->mem_size, fi->mem_size / (1024ULL * 1024ULL));
+        } else {
+            uart_printf("n/a");
+        }
+        uart_printf(" uart0=0x%lx gicd=0x%lx\n", fi->uart0_base, fi->gicd_base);
+        if (fi->bootargs[0] != '\0') {
+            uart_printf("[fdt] bootargs=%s\n", fi->bootargs);
+        }
+    }
+}
+
 void arm64_kmain(uint64_t dtb_ptr) {
     g_dtb_ptr = dtb_ptr;
 
+    fdt_init(dtb_ptr);
     uart_init();
     mmu_init();
-    uart_printf("\n[rpi4] Arctian OS 1.5.0 (BCM2711 AArch64) booting...\n");
-    uart_printf("[rpi4] DTB pointer: 0x%016lx\n", dtb_ptr);
+
+    const fdt_info_t *fi = fdt_get_info();
+    uart_printf("\n[rpi4] Arctian OS 1.5.0 (%s AArch64) booting...\n",
+                fdt_board_display_name(fi->board));
+    uart_printf("[rpi4] DTB pointer: 0x%016lx (%s)\n",
+                dtb_ptr, fi->valid ? "valid FDT" : "fallback");
+    log_fdt_summary(0);
     uart_printf("[mmu] 1:1 identity MMU enabled (RAM WB + FB NC + MMIO Device)\n");
 
     int hdmi_ok = hdmi_init();
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
     if (hdmi_ok) {
-        hdmi_printf("[rpi4] Arctian OS 1.5.0 (BCM2711 AArch64) booting...\n");
-        hdmi_printf("[rpi4] DTB pointer: 0x%016lx\n", dtb_ptr);
+        hdmi_printf("[rpi4] Arctian OS 1.5.0 (%s AArch64) booting...\n",
+                    fdt_board_display_name(fi->board));
+        hdmi_printf("[rpi4] DTB pointer: 0x%016lx (%s)\n",
+                    dtb_ptr, fi->valid ? "valid FDT" : "fallback");
+        log_fdt_summary(1);
         rpi4_printf("[hdmi] %ux%u %ubpp pitch=%u fb_phys=0x%08lx edid=%s\n",
                     hi->width, hi->height, hi->depth, hi->pitch,
                     hi->fb_phys, hi->edid_valid_hdr ? hi->edid_mfr : "none");
@@ -226,23 +288,10 @@ void arm64_kmain(uint64_t dtb_ptr) {
     cmd_info();
     cmd_mem();
 
-    {
-        uintptr_t h_start = (uintptr_t)__heap_start;
-        uintptr_t h_end   = (uintptr_t)__heap_end;
-        if (hi->arm_mem_size > 0U) {
-            uintptr_t mem_top = (uintptr_t)hi->arm_mem_base + (uintptr_t)hi->arm_mem_size;
-            if (mem_top < h_end) h_end = mem_top;
-        }
-        if (hi->fb_phys > h_start && (uintptr_t)hi->fb_phys < h_end) {
-            h_end = (uintptr_t)hi->fb_phys;
-        }
-        heap_init(h_start, h_end);
-    }
-
+    void *asi = asi_arm64_init();
     el0_posix_selftest();
 
     if (hdmi_ok && hi->ready && hi->fb_phys != 0ULL) {
-        void *asi = asi_arm64_init();
         uart_printf("[desktop] Launching Arctian OS LVGL Liquid Glass Desktop...\n");
         desktop_main(asi);
         uart_printf("[desktop] desktop_main returned unexpectedly; falling back to shell\n");

@@ -159,7 +159,7 @@ _vectors:
     stp     q28, q29, [sp, #(14 * 32)]
     stp     q30, q31, [sp, #(15 * 32)]
 
-    sub     sp, sp, #272
+    sub     sp, sp, #288
     stp     x0,  x1,  [sp, #(0  * 16)]
     stp     x2,  x3,  [sp, #(1  * 16)]
     stp     x4,  x5,  [sp, #(2  * 16)]
@@ -180,10 +180,14 @@ _vectors:
     mrs     x10, elr_el1
     mrs     x11, spsr_el1
     stp     x10, x11, [sp, #(16 * 16)]
+    mrs     x12, tpidr_el0
+    stp     x12, xzr, [sp, #(17 * 16)]
 
     mov     x0, sp
     bl      arm64_el0_sync_handler
 
+    ldp     x12, xzr, [sp, #(17 * 16)]
+    msr     tpidr_el0, x12
     ldp     x10, x11, [sp, #(16 * 16)]
     msr     elr_el1,  x10
     msr     spsr_el1, x11
@@ -204,7 +208,7 @@ _vectors:
     ldp     x4,  x5,  [sp, #(2  * 16)]
     ldp     x2,  x3,  [sp, #(1  * 16)]
     ldp     x0,  x1,  [sp, #(0  * 16)]
-    add     sp, sp, #272
+    add     sp, sp, #288
 
     ldp     q30, q31, [sp, #(15 * 32)]
     ldp     q28, q29, [sp, #(14 * 32)]
@@ -245,6 +249,8 @@ arm64_enter_el0:
     mrs     x10, daif
     mov     x11, #1
     stp     x10, x11, [x9, #176]
+    mrs     x10, tpidr_el0
+    str     x10, [x9, #192]
 
     cbz     x2, .Lel0_skip_ttbr0
     dsb     ish
@@ -255,6 +261,7 @@ arm64_enter_el0:
     dsb     ish
     isb
 .Lel0_skip_ttbr0:
+    msr     tpidr_el0, xzr
     msr     elr_el1, x0
     msr     sp_el0,  x1
     msr     spsr_el1, xzr       /* EL0t, DAIF=0 (IRQs enabled) */
@@ -282,6 +289,8 @@ arm64_exit_el0:
     ldp     x10, x11, [x9, #176]
     str     xzr, [x9, #184]
     msr     daif, x10
+    ldr     x10, [x9, #192]
+    msr     tpidr_el0, x10
 
     ldp     d8,  d9,  [x9, #112]
     ldp     d10, d11, [x9, #128]
@@ -299,4 +308,4 @@ arm64_exit_el0:
 .section ".bss"
 .align 4
 g_el0_kctx:
-    .skip   192
+    .skip   208

@@ -27,10 +27,21 @@ typedef struct {
 
 #define SPINLOCK_INIT { 0u, 0u }
 
+#ifndef ARCTIAN_CPU_RELAX_DEFINED
+#define ARCTIAN_CPU_RELAX_DEFINED
+static inline void cpu_relax(void) {
+#ifdef __x86_64__
+    __asm__ volatile ("pause" ::: "memory");
+#elif defined(__aarch64__)
+    __asm__ volatile ("yield" ::: "memory");
+#endif
+}
+#endif
+
 static inline void spin_lock(spinlock_t *l) {
     uint32_t ticket = __atomic_fetch_add(&l->next, 1u, __ATOMIC_RELAXED);
     while (__atomic_load_n(&l->owner, __ATOMIC_ACQUIRE) != ticket) {
-        __asm__ volatile ("pause" ::: "memory");
+        cpu_relax();
     }
 }
 
@@ -50,6 +61,7 @@ static inline bool spin_trylock(spinlock_t *l) {
 
 /* ---- kesme durumu ---- */
 
+#ifdef __x86_64__
 static inline uint64_t irq_save(void) {
     uint64_t flags;
     __asm__ volatile ("pushfq; pop %0; cli" : "=r"(flags) :: "memory", "cc");
@@ -68,6 +80,25 @@ static inline void irq_disable(void) {
 static inline void irq_enable(void) {
     __asm__ volatile ("sti" ::: "memory");
 }
+#elif defined(__aarch64__)
+static inline uint64_t irq_save(void) {
+    uint64_t daif;
+    __asm__ volatile ("mrs %0, daif\n\tmsr daifset, #2" : "=r"(daif) :: "memory");
+    return daif;
+}
+
+static inline void irq_restore(uint64_t flags) {
+    __asm__ volatile ("msr daif, %0" :: "r"(flags) : "memory");
+}
+
+static inline void irq_disable(void) {
+    __asm__ volatile ("msr daifset, #2" ::: "memory");
+}
+
+static inline void irq_enable(void) {
+    __asm__ volatile ("msr daifclr, #2" ::: "memory");
+}
+#endif
 
 /* ---- atomik makrolar (tam bariyerli) ---- */
 

@@ -383,7 +383,7 @@ bool dns_resolve(const char *hostname, dns_result_t results[DNS_RESULT_MAX], int
     /* Yanit kaybina karsi 3 kez gonder; kisa hizli yoklamadan sonra CPU yakmadan 1ms uyu. */
     for (int attempt = 0; attempt < 3 && !__atomic_load_n(&dns_done, __ATOMIC_ACQUIRE); attempt++) {
         for (int fast = 0; fast < 24 && !__atomic_load_n(&dns_done, __ATOMIC_ACQUIRE); fast++) {
-            for (int w = 0; w < 400; w++) { __asm__ volatile("pause"); }
+            for (int w = 0; w < 400; w++) { cpu_relax(); }
             ipv4_poll();
         }
         uint64_t deadline = clock_ms() + 1500;

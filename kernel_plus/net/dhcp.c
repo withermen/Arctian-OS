@@ -227,14 +227,14 @@ bool dhcp_configure(void) {
         dhcp_state = 0;
         dhcp_send(DHCPDISCOVER, 0, 0);
         for (int i = 0; i < 1000 && dhcp_state == 0; i++) {
-            for (int w = 0; w < 20000; w++) { __asm__ volatile("pause"); }
+            for (int w = 0; w < 20000; w++) { cpu_relax(); }
             ipv4_poll();
         }
         if (dhcp_state != 1) continue;
 
         dhcp_send(DHCPREQUEST, dhcp_offer_ip, dhcp_req_server);
         for (int i = 0; i < 1000 && dhcp_state != 2; i++) {
-            for (int w = 0; w < 20000; w++) { __asm__ volatile("pause"); }
+            for (int w = 0; w < 20000; w++) { cpu_relax(); }
             ipv4_poll();
         }
         if (dhcp_state == 2) got = true;

@@ -1,9 +1,13 @@
 #include "arch.h"
 #include "asi.h"
+#include "el0_posix.h"
+#include "wlf.h"
 #include <stdarg.h>
 
 extern uint8_t __heap_start[];
 extern uint8_t __heap_end[];
+extern const unsigned char g_rpi_diag_wlf[];
+extern const unsigned int g_rpi_diag_wlf_len;
 
 /* =========================================================================
  * Console (PL011 UART0)
@@ -259,9 +263,15 @@ static int arm64_time_now(asi_datetime_t *out) {
     return 1;
 }
 
+extern int ntp_sync(uint32_t timeout_ms);
+extern uint32_t clock_unix(void);
+
 static int arm64_time_ntp_sync(uint32_t timeout_ms) {
-    (void)timeout_ms;
-    return -1;
+    int rc = ntp_sync(timeout_ms);
+    if (rc == 0) {
+        arm64_time_set_unix(clock_unix());
+    }
+    return rc;
 }
 
 static asi_time_t s_time = {
@@ -571,6 +581,12 @@ static void vfs_norm_path(const char *in, char *out, size_t cap) {
 
     size_t n = 0;
     while (*p && n + 1 < cap) {
+        if (p[0] == '.' && (p[1] == '/' || p[1] == '\0') &&
+            (n == 0 || out[n - 1] == '/')) {
+            p++;
+            while (*p == '/') p++;
+            continue;
+        }
         if (*p == '/' && (n == 0 || out[n - 1] == '/')) {
             p++;
             continue;
@@ -790,6 +806,211 @@ static uint32_t arm64_fs_read_path(const char *path, void *buf, uint32_t size) {
     return arm64_fs_read((void *)n, buf, size);
 }
 
+int arm64_vfs_ensure_dir(const char *path) {
+    return arm64_fs_mkdir(path);
+}
+
+int arm64_vfs_seed_file(const char *path, const void *data, uint32_t size) {
+    if (!path || !path[0]) return -1;
+    char norm[VFS_PATH_MAX];
+    vfs_norm_path(path, norm, sizeof(norm));
+    if (!norm[0]) return -1;
+    vfs_ensure_parents(norm);
+    vfs_node_t *n = vfs_alloc_node(norm, 0);
+    if (!n || n->is_dir) return -1;
+    return arm64_fs_write((void *)n, data, size);
+}
+
+int arm64_vfs_stat(const char *path, uint32_t *size_out, int *is_dir_out) {
+    if (!path) return -EL0_EINVAL;
+    char norm[VFS_PATH_MAX];
+    vfs_norm_path(path, norm, sizeof(norm));
+    if (!norm[0]) {
+        if (size_out) *size_out = 0;
+        if (is_dir_out) *is_dir_out = 1;
+        return 0;
+    }
+    vfs_node_t *n = vfs_find_norm(norm);
+    if (!n) return -EL0_ENOENT;
+    if (size_out) *size_out = n->size;
+    if (is_dir_out) *is_dir_out = n->is_dir;
+    return 0;
+}
+
+int arm64_vfs_open_file(const char *path, int flags, char *norm_out, size_t norm_cap) {
+    if (!path || !norm_out || norm_cap == 0) return -EL0_EINVAL;
+    char norm[VFS_PATH_MAX];
+    vfs_norm_path(path, norm, sizeof(norm));
+    if (!norm[0]) return -EL0_EISDIR;
+
+    vfs_node_t *n = vfs_find_norm(norm);
+    if (n) {
+        if (n->is_dir) return -EL0_EISDIR;
+        if ((flags & EL0_O_CREAT) && (flags & EL0_O_EXCL)) return -EL0_EEXIST;
+        if ((flags & EL0_O_TRUNC) && ((flags & EL0_O_ACCMODE) != EL0_O_RDONLY)) {
+            n->size = 0;
+        }
+    } else {
+        if (!(flags & EL0_O_CREAT)) return -EL0_ENOENT;
+        /* POSIX openat requires parent directory to exist */
+        int last_sl = -1;
+        for (int i = 0; norm[i]; i++) {
+            if (norm[i] == '/') last_sl = i;
+        }
+        if (last_sl > 0) {
+            char parent[VFS_PATH_MAX];
+            vfs_strcpy(parent, sizeof(parent), norm);
+            parent[last_sl] = '\0';
+            vfs_node_t *pnode = vfs_find_norm(parent);
+            if (!pnode || !pnode->is_dir) return -EL0_ENOENT;
+        }
+        n = vfs_alloc_node(norm, 0);
+        if (!n) return -EL0_ENOSPC;
+    }
+
+    vfs_strcpy(norm_out, norm_cap, norm);
+    return 0;
+}
+
+int64_t arm64_vfs_pread(const char *path, uint64_t offset, void *buf, size_t len) {
+    if (!path || !buf) return -EL0_EINVAL;
+    char norm[VFS_PATH_MAX];
+    vfs_norm_path(path, norm, sizeof(norm));
+    vfs_node_t *n = vfs_find_norm(norm);
+    if (!n) return -EL0_ENOENT;
+    if (n->is_dir) return -EL0_EISDIR;
+    if (len == 0 || offset >= (uint64_t)n->size) return 0;
+
+    size_t avail = (size_t)((uint64_t)n->size - offset);
+    size_t copy = (len < avail) ? len : avail;
+    if (copy > 0 && n->data) {
+        kmemcpy(buf, n->data + (size_t)offset, copy);
+    }
+    return (int64_t)copy;
+}
+
+int64_t arm64_vfs_pwrite(const char *path, uint64_t offset, const void *buf, size_t len) {
+    if (!path || (!buf && len > 0)) return -EL0_EINVAL;
+    char norm[VFS_PATH_MAX];
+    vfs_norm_path(path, norm, sizeof(norm));
+    vfs_node_t *n = vfs_find_norm(norm);
+    if (!n) return -EL0_ENOENT;
+    if (n->is_dir) return -EL0_EISDIR;
+    if (len == 0) return 0;
+
+    if (offset > 0x10000000ULL || len > 0x10000000ULL) return -EL0_ENOSPC;
+    uint32_t end = (uint32_t)(offset + len);
+    if (end > n->cap) {
+        uint32_t new_cap = (end + 255U) & ~255U;
+        uint8_t *nb = (uint8_t *)krealloc(n->data, new_cap);
+        if (!nb) return -EL0_ENOSPC;
+        n->data = nb;
+        n->cap = new_cap;
+    }
+    if (offset > (uint64_t)n->size) {
+        kmemset(n->data + n->size, 0, (size_t)(offset - (uint64_t)n->size));
+    }
+    kmemcpy(n->data + (size_t)offset, buf, len);
+    if (end > n->size) {
+        n->size = end;
+    }
+    return (int64_t)len;
+}
+
+int arm64_vfs_unlink(const char *path, int flags) {
+    if (!path) return -EL0_EINVAL;
+    char norm[VFS_PATH_MAX];
+    vfs_norm_path(path, norm, sizeof(norm));
+    if (!norm[0]) return -EL0_EPERM;
+    vfs_node_t *n = vfs_find_norm(norm);
+    if (!n) return -EL0_ENOENT;
+    if (n->is_dir && !(flags & EL0_AT_REMOVEDIR)) return -EL0_EISDIR;
+    if (!n->is_dir && (flags & EL0_AT_REMOVEDIR)) return -EL0_EINVAL;
+    if (n->data) kfree(n->data);
+    kmemset(n, 0, sizeof(*n));
+    return 0;
+}
+
+uint32_t arm64_vfs_read_path(const char *path, void *buf, uint32_t size) {
+    return arm64_fs_read_path(path, buf, size);
+}
+
+int arm64_vfs_mkdir(const char *path) {
+    if (!path) return -EL0_EINVAL;
+    char norm[VFS_PATH_MAX];
+    vfs_norm_path(path, norm, sizeof(norm));
+    if (!norm[0]) return -EL0_EEXIST;
+    if (vfs_find_norm(norm)) return -EL0_EEXIST;
+
+    int last_sl = -1;
+    for (int i = 0; norm[i]; i++) {
+        if (norm[i] == '/') last_sl = i;
+    }
+    if (last_sl > 0) {
+        char parent[VFS_PATH_MAX];
+        vfs_strcpy(parent, sizeof(parent), norm);
+        parent[last_sl] = '\0';
+        vfs_node_t *pnode = vfs_find_norm(parent);
+        if (!pnode) return -EL0_ENOENT;
+        if (!pnode->is_dir) return -EL0_ENOTDIR;
+    }
+    return vfs_alloc_node(norm, 1) ? 0 : -EL0_ENOSPC;
+}
+
+int arm64_vfs_truncate(const char *path, uint32_t new_size) {
+    if (!path) return -EL0_EINVAL;
+    char norm[VFS_PATH_MAX];
+    vfs_norm_path(path, norm, sizeof(norm));
+    vfs_node_t *n = vfs_find_norm(norm);
+    if (!n) return -EL0_ENOENT;
+    if (n->is_dir) return -EL0_EISDIR;
+    if (new_size > 0x10000000U) return -EL0_ENOSPC;
+    if (new_size <= n->size) {
+        n->size = new_size;
+        return 0;
+    }
+    if (new_size > n->cap) {
+        uint32_t new_cap = (new_size + 255U) & ~255U;
+        uint8_t *nb = (uint8_t *)krealloc(n->data, new_cap);
+        if (!nb) return -EL0_ENOSPC;
+        n->data = nb;
+        n->cap = new_cap;
+    }
+    kmemset(n->data + n->size, 0, (size_t)(new_size - n->size));
+    n->size = new_size;
+    return 0;
+}
+
+int arm64_vfs_rename(const char *from, const char *to) {
+    if (!from || !to) return -EL0_EINVAL;
+    char nfrom[VFS_PATH_MAX], nto[VFS_PATH_MAX];
+    vfs_norm_path(from, nfrom, sizeof(nfrom));
+    vfs_norm_path(to, nto, sizeof(nto));
+    if (!nfrom[0] || !nto[0]) return -EL0_EINVAL;
+    vfs_node_t *src = vfs_find_norm(nfrom);
+    if (!src) return -EL0_ENOENT;
+
+    int last_sl = -1;
+    for (int i = 0; nto[i]; i++) {
+        if (nto[i] == '/') last_sl = i;
+    }
+    if (last_sl > 0) {
+        char parent[VFS_PATH_MAX];
+        vfs_strcpy(parent, sizeof(parent), nto);
+        parent[last_sl] = '\0';
+        vfs_node_t *pnode = vfs_find_norm(parent);
+        if (!pnode) return -EL0_ENOENT;
+        if (!pnode->is_dir) return -EL0_ENOTDIR;
+    }
+    vfs_node_t *dst = vfs_find_norm(nto);
+    if (dst && dst != src) {
+        if (dst->data) kfree(dst->data);
+        kmemset(dst, 0, sizeof(*dst));
+    }
+    vfs_strcpy(src->path, sizeof(src->path), nto);
+    return 0;
+}
+
 static int vfs_is_direct_child(const char *dir_norm, const char *node_path, const char **child_out) {
     size_t dlen = kstrlen(dir_norm);
     const char *rest = node_path;
@@ -836,6 +1057,10 @@ static int arm64_fs_list_dir(const char *path, int idx, char *out, int cap, int 
         }
     }
     return -1;
+}
+
+int arm64_vfs_list_dir(const char *path, int idx, char *name_out, size_t name_cap, int *is_dir_out) {
+    return arm64_fs_list_dir(path, idx, name_out, (int)name_cap, is_dir_out);
 }
 
 static int arm64_fs_stat_handle(void *file, asi_stat_t *out) {
@@ -1415,8 +1640,13 @@ static asi_dev_t s_dev = {
     .status = dev_status,
 };
 
-static int   wlf_run_img(const void *im, uint32_t s) { (void)im; (void)s; return -1; }
-static int   wlf_run_body(const void *im, uint32_t s, void *b) { (void)im; (void)s; (void)b; return -1; }
+static int   wlf_run_img(const void *im, uint32_t s) {
+    return arm64_wlf_run_bytes((const uint8_t *)im, s, "wlf_app");
+}
+static int   wlf_run_body(const void *im, uint32_t s, void *b) {
+    (void)b;
+    return arm64_wlf_run_bytes((const uint8_t *)im, s, "wlf_app");
+}
 static void *wlf_api_body(void *b) { (void)b; return NULL; }
 static int   wlf_ev_push(void *b, uint64_t cb, uint64_t u, int64_t w, int64_t k) {
     (void)b; (void)cb; (void)u; (void)w; (void)k; return 0;
@@ -1435,12 +1665,42 @@ static asi_wlf_t s_wlf = {
 static char     s_clip_buf[4096];
 static uint32_t s_clip_len = 0;
 static uint32_t s_clip_seq = 0;
+static int      s_last_pid = 0;
+static int      s_last_exit = 0;
 
-static int  px_spawn_path(const char *p, char *const argv[], int argc) { (void)p; (void)argv; (void)argc; return -1; }
-static int  px_spawn_mem(const char *n, const uint8_t *e, uint64_t s, char *const argv[], int argc) {
-    (void)n; (void)e; (void)s; (void)argv; (void)argc; return -1;
+static int  px_spawn_path(const char *p, char *const argv[], int argc) {
+    int rc = arm64_wlf_run_path_argv(p, (const char **)argv, argc);
+    if (rc < 0) return rc;
+    s_last_pid = (s_last_pid <= 0) ? 1 : (s_last_pid + 1);
+    s_last_exit = rc;
+    return (rc == 0) ? s_last_pid : -rc;
 }
-static int  px_wait(int pid, int *ex) { (void)pid; if (ex) *ex = -1; return -1; }
+static int  px_spawn_mem(const char *n, const uint8_t *e, uint64_t s, char *const argv[], int argc) {
+    if (!e || s < 4ULL) return -EL0_EINVAL;
+    int rc;
+    uint32_t magic = (uint32_t)e[0] | ((uint32_t)e[1] << 8) |
+                     ((uint32_t)e[2] << 16) | ((uint32_t)e[3] << 24);
+    const char *fallback[1] = { n ? n : "wlf_app" };
+    const char **av = (argv && argc > 0) ? (const char **)argv : fallback;
+    int ac = (argv && argc > 0) ? argc : 1;
+    if (magic == WLF_MAGIC) {
+        if (s > 0xFFFFFFFFULL) return -EL0_EINVAL;
+        rc = arm64_wlf_run_bytes_argv(e, (uint32_t)s, av, ac);
+    } else {
+        rc = arm64_elf64_load_and_run(e, s, av, ac);
+    }
+    if (rc < 0) return rc;
+    s_last_pid = (s_last_pid <= 0) ? 1 : (s_last_pid + 1);
+    s_last_exit = rc;
+    return (rc == 0) ? s_last_pid : -rc;
+}
+static int  px_wait(int pid, int *ex) {
+    if (s_last_pid <= 0 || (pid != -1 && pid != s_last_pid)) return -1;
+    if (ex) *ex = s_last_exit;
+    int ret = s_last_pid;
+    s_last_pid = 0;
+    return ret;
+}
 static void px_reg_dsk(void *(*o)(int, const char *, uint32_t, uint32_t),
                        void (*b)(void *, int, int32_t, int32_t, int32_t, int32_t),
                        void (*c)(void *)) { (void)o; (void)b; (void)c; }
@@ -1511,7 +1771,14 @@ static asi_t s_asi = {
     .posix    = &s_posix,
 };
 
+static int s_asi_inited = 0;
+
 void *asi_arm64_init(void) {
+    if (s_asi_inited) {
+        return (void *)&s_asi;
+    }
+    s_asi_inited = 1;
+
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
     uintptr_t h_start = (uintptr_t)__heap_start;
     uintptr_t h_end   = (uintptr_t)__heap_end;
@@ -1527,6 +1794,12 @@ void *asi_arm64_init(void) {
 
     heap_init(h_start, h_end);
     vfs_init();
+    arm64_vfs_ensure_dir("/tmp");
+    if (g_rpi_diag_wlf_len > 0U) {
+        if (arm64_vfs_seed_file("/apps/rpi_diag.wlf", g_rpi_diag_wlf, g_rpi_diag_wlf_len) == 0) {
+            uart_printf("[vfs] Seeded /tmp and /apps/rpi_diag.wlf (%u bytes)\n", g_rpi_diag_wlf_len);
+        }
+    }
 
     s_mouse_x = arm64_gfx_width() / 2;
     s_mouse_y = arm64_gfx_height() / 2;
@@ -1535,6 +1808,10 @@ void *asi_arm64_init(void) {
     heap_get_stats(&h_tot, NULL, NULL);
     uart_printf("[heap] 0x%016lx .. 0x%016lx (%lu MB usable)\n",
                 (uint64_t)h_start, (uint64_t)h_end, (uint64_t)(h_tot / (1024ULL * 1024ULL)));
+
+    extern void arm64_net_stack_init(asi_net_t *net_api, asi_firewall_t *fw_api);
+    arm64_net_stack_init(&s_net, &s_firewall);
+
     uart_printf("[asi] ARM64 ASI v%u initialized (VFS + HDMI %dx%d + Timer)\n",
                 ASI_VERSION, arm64_gfx_width(), arm64_gfx_height());
 

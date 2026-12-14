@@ -30,11 +30,22 @@ int waitq_remove(waitq_t *q, int tid) {
     return 0;
 }
 
+#ifndef ARCTIAN_CPU_RELAX_DEFINED
+#define ARCTIAN_CPU_RELAX_DEFINED
+static inline void cpu_relax(void) {
+#ifdef __x86_64__
+    __asm__ volatile("pause" ::: "memory");
+#elif defined(__aarch64__)
+    __asm__ volatile("yield" ::: "memory");
+#endif
+}
+#endif
+
 void spin_init(spinlock_t *l) { l->v = 0; }
 
 void spin_lock(spinlock_t *l) {
     while (__atomic_exchange_n(&l->v, 1, __ATOMIC_ACQUIRE)) {
-        while (l->v) __asm__ volatile("pause" ::: "memory");
+        while (l->v) cpu_relax();
     }
 }
 

@@ -1,36 +1,52 @@
 #!/usr/bin/env bash
-# Fetch & extract official Alpine Linux x86_64 (musl) Firefox + GTK3 + Wayland
-# runtime bundle into /home/duck/firefox-runtime/rootfs/ and compress into
-# /home/duck/firefox-runtime/firefox_bundle.tar.gz (outside the git repo).
+# Fetch & extract official Alpine Linux (x86_64 or aarch64, musl) Firefox + GTK3 + Wayland
+# runtime bundle into $RUNTIME_DIR/rootfs/ and compress into
+# $RUNTIME_DIR/firefox_bundle.tar.gz (outside the git repo).
 # Runs cleanly without sudo or Alpine chroot.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-RUNTIME_DIR="${FIREFOX_RUNTIME_DIR:-/home/duck/firefox-runtime}"
+ARCH="${ARCH:-x86_64}"
+case "$ARCH" in
+    x86_64|aarch64) ;;
+    *)
+        echo "ERROR: Unsupported ARCH='$ARCH' (expected x86_64 or aarch64)" >&2
+        exit 1
+        ;;
+esac
+
+if [ -n "${FIREFOX_RUNTIME_DIR:-}" ]; then
+    RUNTIME_DIR="$FIREFOX_RUNTIME_DIR"
+elif [ "$ARCH" = "aarch64" ]; then
+    RUNTIME_DIR="/home/duck/firefox-runtime-aarch64"
+else
+    RUNTIME_DIR="/home/duck/firefox-runtime"
+fi
+
 DL_DIR="$RUNTIME_DIR/dl"
 ROOTFS="$RUNTIME_DIR/rootfs"
 BUNDLE_TAR="$RUNTIME_DIR/firefox_bundle.tar.gz"
 ALPINE_BRANCH="${ALPINE_BRANCH:-edge}"
 MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}"
-MAIN_URL="$MIRROR/$ALPINE_BRANCH/main/x86_64"
-COMM_URL="$MIRROR/$ALPINE_BRANCH/community/x86_64"
+MAIN_URL="$MIRROR/$ALPINE_BRANCH/main/$ARCH"
+COMM_URL="$MIRROR/$ALPINE_BRANCH/community/$ARCH"
 TRIM_MESA_LLVM="${TRIM_MESA_LLVM:-1}"
 
 TOOLCHAIN_DIR="${ARCTIAN_TOOLCHAIN:-$HOME/arctian-toolchain}"
 
 mkdir -p "$DL_DIR" "$ROOTFS"
 
-echo "=== [1/7] Fetching Alpine $ALPINE_BRANCH x86_64 APKINDEX ==="
-curl -fsSL "$MAIN_URL/APKINDEX.tar.gz" -o "$DL_DIR/APKINDEX.$ALPINE_BRANCH.main.tar.gz"
-curl -fsSL "$COMM_URL/APKINDEX.tar.gz" -o "$DL_DIR/APKINDEX.$ALPINE_BRANCH.comm.tar.gz"
-tar -xzOf "$DL_DIR/APKINDEX.$ALPINE_BRANCH.main.tar.gz" APKINDEX > "$DL_DIR/APKINDEX.$ALPINE_BRANCH.main"
-tar -xzOf "$DL_DIR/APKINDEX.$ALPINE_BRANCH.comm.tar.gz" APKINDEX > "$DL_DIR/APKINDEX.$ALPINE_BRANCH.comm"
+echo "=== [1/7] Fetching Alpine $ALPINE_BRANCH $ARCH APKINDEX ==="
+curl -fsSL "$MAIN_URL/APKINDEX.tar.gz" -o "$DL_DIR/APKINDEX.$ALPINE_BRANCH.$ARCH.main.tar.gz"
+curl -fsSL "$COMM_URL/APKINDEX.tar.gz" -o "$DL_DIR/APKINDEX.$ALPINE_BRANCH.$ARCH.comm.tar.gz"
+tar -xzOf "$DL_DIR/APKINDEX.$ALPINE_BRANCH.$ARCH.main.tar.gz" APKINDEX > "$DL_DIR/APKINDEX.$ALPINE_BRANCH.$ARCH.main"
+tar -xzOf "$DL_DIR/APKINDEX.$ALPINE_BRANCH.$ARCH.comm.tar.gz" APKINDEX > "$DL_DIR/APKINDEX.$ALPINE_BRANCH.$ARCH.comm"
 
-echo "=== [2/7] Resolving complete dependency closure ==="
+echo "=== [2/7] Resolving complete dependency closure ($ARCH) ==="
 PKG_LIST_FILE="$RUNTIME_DIR/resolved_packages.tsv"
 
-FF_VER=$(python3 - "$DL_DIR/APKINDEX.$ALPINE_BRANCH.main" "$DL_DIR/APKINDEX.$ALPINE_BRANCH.comm" "$MAIN_URL" "$COMM_URL" "$PKG_LIST_FILE" <<'PY'
+FF_VER=$(python3 - "$DL_DIR/APKINDEX.$ALPINE_BRANCH.$ARCH.main" "$DL_DIR/APKINDEX.$ALPINE_BRANCH.$ARCH.comm" "$MAIN_URL" "$COMM_URL" "$PKG_LIST_FILE" <<'PY'
 import sys
 
 main_idx, comm_idx, main_url, comm_url, out_path = sys.argv[1:6]
@@ -157,9 +173,9 @@ done < "$PKG_LIST_FILE"
 
 rm -f "$ROOTFS"/.PKGINFO "$ROOTFS"/.SIGN.* "$ROOTFS"/.pre-* "$ROOTFS"/.post-* "$ROOTFS"/.trigger 2>/dev/null || true
 
-# Ensure /etc/ld-musl-x86_64.path includes both /opt/firefox/* and /*
+# Ensure /etc/ld-musl-${ARCH}.path includes both /opt/firefox/* and /*
 mkdir -p "$ROOTFS/etc"
-cat > "$ROOTFS/etc/ld-musl-x86_64.path" <<'EOF'
+cat > "$ROOTFS/etc/ld-musl-${ARCH}.path" <<'EOF'
 /opt/firefox/usr/lib/firefox
 /opt/firefox/usr/lib
 /opt/firefox/lib
@@ -181,10 +197,28 @@ EOF
 fi
 
 # Install arctian-wayland compositor inside the self-contained runtime bundle
-WAYLAND_ELF="$REPO_ROOT/build/userland/arctian-wayland.elf"
-if [ ! -x "$WAYLAND_ELF" ] && [ -x "$REPO_ROOT/sdk/wayland/build_wayland.sh" ]; then
-    echo "  Building arctian-wayland.elf..."
-    bash "$REPO_ROOT/sdk/wayland/build_wayland.sh"
+if [ "$ARCH" = "aarch64" ]; then
+    WAYLAND_ELF="$REPO_ROOT/build/userland/arctian-wayland-aarch64.elf"
+    if [ ! -x "$WAYLAND_ELF" ] && [ -f "$REPO_ROOT/sdk/wayland/arctian_wayland.c" ]; then
+        AARCH64_CC="${AARCH64_CC:-aarch64-linux-gnu-gcc}"
+        AARCH64_STRIP="${AARCH64_STRIP:-aarch64-linux-gnu-strip}"
+        if command -v "$AARCH64_CC" >/dev/null 2>&1; then
+            echo "  Building arctian-wayland-aarch64.elf..."
+            mkdir -p "$REPO_ROOT/build/userland"
+            "$AARCH64_CC" -O2 -std=c11 -D_GNU_SOURCE -static -Wall -Wextra -Werror \
+                -I"$REPO_ROOT/sdk/toolchain/include" -I"$REPO_ROOT/include/arctian" \
+                -ffunction-sections -fdata-sections -Wl,--gc-sections \
+                -Wl,-Ttext-segment=0x40000000 -Wl,-z,max-page-size=4096 \
+                "$REPO_ROOT/sdk/wayland/arctian_wayland.c" -o "$WAYLAND_ELF"
+            "$AARCH64_STRIP" --strip-all "$WAYLAND_ELF" 2>/dev/null || true
+        fi
+    fi
+else
+    WAYLAND_ELF="$REPO_ROOT/build/userland/arctian-wayland.elf"
+    if [ ! -x "$WAYLAND_ELF" ] && [ -x "$REPO_ROOT/sdk/wayland/build_wayland.sh" ]; then
+        echo "  Building arctian-wayland.elf..."
+        bash "$REPO_ROOT/sdk/wayland/build_wayland.sh"
+    fi
 fi
 if [ -f "$WAYLAND_ELF" ]; then
     mkdir -p "$ROOTFS/usr/bin"
@@ -206,7 +240,12 @@ fi
 echo "=== [4/7] Installing official Mozilla Turkish (tr) language pack for Firefox $FF_VER ==="
 TR_XPI="$DL_DIR/tr-$FF_VER.xpi"
 if [ ! -f "$TR_XPI" ]; then
-    curl -fsSL "https://archive.mozilla.org/pub/firefox/releases/$FF_VER/linux-x86_64/xpi/tr.xpi" -o "$TR_XPI.part" || true
+    if [ "$ARCH" = "aarch64" ]; then
+        curl -fsSL "https://archive.mozilla.org/pub/firefox/releases/$FF_VER/linux-aarch64/xpi/tr.xpi" -o "$TR_XPI.part" || true
+    fi
+    if [ ! -s "$TR_XPI.part" ]; then
+        curl -fsSL "https://archive.mozilla.org/pub/firefox/releases/$FF_VER/linux-x86_64/xpi/tr.xpi" -o "$TR_XPI.part" || true
+    fi
     if [ -s "$TR_XPI.part" ]; then
         mv "$TR_XPI.part" "$TR_XPI"
     else
@@ -264,21 +303,35 @@ if [ -d "$MIME_DIR" ]; then
 fi
 
 PIXBUF_DIR="$ROOTFS/usr/lib/gdk-pixbuf-2.0/2.10.0"
+HOST_ARCH="$(uname -m)"
 if [ -d "$PIXBUF_DIR/loaders" ] && compgen -G "$PIXBUF_DIR/loaders/*.so" >/dev/null; then
-    if [ -x "$ROOTFS/lib/ld-musl-x86_64.so.1" ] && [ -x "$ROOTFS/usr/bin/gdk-pixbuf-query-loaders" ]; then
-        "$ROOTFS/lib/ld-musl-x86_64.so.1" \
+    LD_MUSL="$ROOTFS/lib/ld-musl-${ARCH}.so.1"
+    QEMU_USER=""
+    if [ "$HOST_ARCH" != "$ARCH" ] && [ "$ARCH" = "aarch64" ]; then
+        if command -v qemu-aarch64-static >/dev/null 2>&1; then
+            QEMU_USER="qemu-aarch64-static"
+        elif command -v qemu-aarch64 >/dev/null 2>&1; then
+            QEMU_USER="qemu-aarch64"
+        fi
+    fi
+
+    if [ -x "$LD_MUSL" ] && [ -x "$ROOTFS/usr/bin/gdk-pixbuf-query-loaders" ] && { [ "$HOST_ARCH" = "$ARCH" ] || [ -n "$QEMU_USER" ]; }; then
+        ${QEMU_USER:+"$QEMU_USER"} "$LD_MUSL" \
             --library-path "$ROOTFS/usr/lib:$ROOTFS/lib" \
             "$ROOTFS/usr/bin/gdk-pixbuf-query-loaders" \
             "$PIXBUF_DIR/loaders"/*.so \
             | sed "s|$ROOTFS|/opt/firefox|g" > "$PIXBUF_DIR/loaders.cache"
-    elif command -v gdk-pixbuf-query-loaders >/dev/null 2>&1; then
+        echo "  Generated: $PIXBUF_DIR/loaders.cache ($(stat -c%s "$PIXBUF_DIR/loaders.cache") bytes)"
+    elif [ "$HOST_ARCH" = "$ARCH" ] && command -v gdk-pixbuf-query-loaders >/dev/null 2>&1; then
         gdk-pixbuf-query-loaders "$PIXBUF_DIR/loaders"/*.so \
             | sed "s|$ROOTFS|/opt/firefox|g" > "$PIXBUF_DIR/loaders.cache"
+        echo "  Generated: $PIXBUF_DIR/loaders.cache ($(stat -c%s "$PIXBUF_DIR/loaders.cache") bytes)"
+    elif [ "$HOST_ARCH" != "$ARCH" ]; then
+        echo "  WARNING: Cross-arch ($ARCH on $HOST_ARCH) without qemu-aarch64; skipping loaders.cache generation" >&2
     else
         echo "ERROR: gdk-pixbuf-query-loaders not found in rootfs or on host!" >&2
         exit 1
     fi
-    echo "  Generated: $PIXBUF_DIR/loaders.cache ($(stat -c%s "$PIXBUF_DIR/loaders.cache") bytes)"
 fi
 
 GLYCIN_CONF_DIR="$ROOTFS/usr/share/glycin-loaders/2+/conf.d"

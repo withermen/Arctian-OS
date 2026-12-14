@@ -53,6 +53,25 @@ void mmu_init(void) {
     /* 0x600000000 .. 0x63FFFFFFF (1 GB): BCM2711 PCIe outbound BAR space (VL805 xHCI) */
     s_l1_table[24] = (24ULL * BLOCK_1GB) | MMU_ATTR_DEVICE | PAGE_AF | PAGE_PXN | PAGE_UXN | PAGE_DESC_BLOCK;
 
+    /* Board-specific Device MMIO regions detected via FDT */
+    const fdt_info_t *fi = fdt_get_info();
+    if (fi->board == BOARD_QEMU_VIRT) {
+        /* 0x08000000 .. 0x09FFFFFF: QEMU virt GIC + PL011 UART + virtio MMIO */
+        for (uint64_t i = 64ULL; i < 80ULL; i++) {
+            uint64_t pa = i * BLOCK_2MB;
+            s_l2_low[i] = pa | ATTR_DEVICE | PAGE_AF | PAGE_PXN | PAGE_UXN | PAGE_DESC_BLOCK;
+        }
+    } else if (fi->board == BOARD_RPI3) {
+        /* 0x3F000000 .. 0x3FFFFFFF: BCM2837 peripherals */
+        for (uint64_t i = 504ULL; i < 512ULL; i++) {
+            uint64_t pa = i * BLOCK_2MB;
+            s_l2_low[i] = pa | ATTR_DEVICE | PAGE_AF | PAGE_PXN | PAGE_UXN | PAGE_DESC_BLOCK;
+        }
+    } else if (fi->board == BOARD_RPI5) {
+        /* 0x1040000000 .. 0x107FFFFFFF (1 GB): BCM2712 peripherals (RP1 / UART10 / GIC / MBOX) */
+        s_l1_table[65] = (65ULL * BLOCK_1GB) | MMU_ATTR_DEVICE | PAGE_AF | PAGE_PXN | PAGE_UXN | PAGE_DESC_BLOCK;
+    }
+
     /* Attr0 = 0xFF (Normal WB), Attr1 = 0x00 (Device-nGnRnE), Attr2 = 0x44 (Normal NC) */
     uint64_t mair = 0x00000000004400FFULL;
     /* T0SZ=25 (39-bit VA), IRGN0=WBWA, ORGN0=WBWA, SH0=Inner, TG0=4KB, EPD1=1, IPS=40-bit */

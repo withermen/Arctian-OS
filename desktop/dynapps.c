@@ -191,8 +191,9 @@ const arctian_app_t *app_get(int i) {
     v.win_h = a->win_h;
     /* 0.8: pencere davranisi bayraklari launch'a buradan gecer. */
     if (a->flags & WLF_FLAG_FULLSCREEN) v.flags |= ARCTIAN_APP_FULLSCREEN;
-    /* Ring-3 CLI araclari (busybox.wlf, tcc.wlf) GUI baslat menusunu kalabaliklastirmaz. */
-    if (a->role == WLF_ROLE_CLI && (a->flags & WLF_FLAG_RING3_ELF))
+    /* Ring-3 CLI araclari (busybox.wlf, tcc.wlf) GUI baslat menusunu kalabaliklastirmaz;
+     * terminal=1 tasiyanlar (orn. rpi_diag) baslat menusunde gorunur. */
+    if (a->role == WLF_ROLE_CLI && (a->flags & WLF_FLAG_RING3_ELF) && !a->terminal)
         v.flags |= ARCTIAN_APP_NO_DESKTOP;
     return &v;
 }

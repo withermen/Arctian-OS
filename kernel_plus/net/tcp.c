@@ -37,12 +37,21 @@ typedef struct {
 } tcp_tx_pkt_t;
 
 static inline uint64_t tcp_rdtsc(void) {
+#ifdef __x86_64__
     uint32_t lo, hi;
     __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
     return ((uint64_t)hi << 32) | lo;
+#elif defined(__aarch64__)
+    uint64_t cnt;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(cnt));
+    return cnt;
+#else
+    return 0;
+#endif
 }
 
 static inline bool tcp_rdrand64(uint64_t *out) {
+#ifdef __x86_64__
     static int has_rdrand = -1;
     if (has_rdrand < 0) {
         uint32_t eax, ebx, ecx, edx;
@@ -57,6 +66,21 @@ static inline bool tcp_rdrand64(uint64_t *out) {
         if (ok) { *out = val; return true; }
     }
     return false;
+#elif defined(__aarch64__)
+    uint64_t cnt = 0;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(cnt));
+    cnt ^= (uint64_t)(uintptr_t)out * 0x9E3779B97F4A7C15ULL;
+    cnt ^= cnt >> 30;
+    cnt *= 0xbf58476d1ce4e5b9ULL;
+    cnt ^= cnt >> 27;
+    cnt *= 0x94d049bb133111ebULL;
+    cnt ^= cnt >> 31;
+    *out = cnt;
+    return true;
+#else
+    (void)out;
+    return false;
+#endif
 }
 
 static inline uint64_t tcp_avalanche64(uint64_t x) {

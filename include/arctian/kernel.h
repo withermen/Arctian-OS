@@ -105,6 +105,18 @@ static inline uint16_t make_vgaentry(char c, uint8_t color) {
     return c16 | color16 << 8;
 }
 
+#ifndef ARCTIAN_CPU_RELAX_DEFINED
+#define ARCTIAN_CPU_RELAX_DEFINED
+static inline void cpu_relax(void) {
+#ifdef __x86_64__
+    __asm__ volatile ("pause" ::: "memory");
+#elif defined(__aarch64__)
+    __asm__ volatile ("yield" ::: "memory");
+#endif
+}
+#endif
+
+#ifdef __x86_64__
 // Port IO
 static inline uint8_t inb(uint16_t port) {
     uint8_t ret;
@@ -139,5 +151,6 @@ static inline void outl(uint16_t port, uint32_t val) {
 static inline void io_wait(void) {
     outb(0x80, 0);
 }
+#endif // __x86_64__
 
 #endif // KERNEL_H

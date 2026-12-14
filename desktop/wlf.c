@@ -428,13 +428,42 @@ void wlf_run_entry(dyn_app_t *d, lv_obj_t *body, asi_t *asi) {
 /* Terminalde calistirma (rol = cli / runtime)                          */
 /* ------------------------------------------------------------------ */
 
+#ifdef __aarch64__
+extern uint32_t arm64_el0_log_pos(void);
+extern uint32_t arm64_el0_log_read_since(uint32_t start_pos, char *out, uint32_t cap);
+
+static void wlf_emit_el0_log(uint32_t pos0, void (*puts)(const char *s)) {
+    if (!puts) return;
+    static char raw[4096];
+    static char clean[4096];
+    uint32_t n = arm64_el0_log_read_since(pos0, raw, (uint32_t)sizeof(raw));
+    uint32_t o = 0;
+    for (uint32_t i = 0; i < n && o + 1 < (uint32_t)sizeof(clean); i++) {
+        if (raw[i] == '\033' && i + 1 < n && raw[i + 1] == '[') {
+            i += 2;
+            while (i < n && !(raw[i] >= '@' && raw[i] <= '~')) i++;
+            continue;
+        }
+        clean[o++] = raw[i];
+    }
+    clean[o] = '\0';
+    if (o > 0) puts(clean);
+}
+#endif
+
 int wlf_run_cli(dyn_app_t *d, const char *arg, void (*puts)(const char *s)) {
     if (!d) return -1;
     if (d->flags & WLF_FLAG_RING3_ELF) {
         if (g_asi && g_asi->posix && g_asi->posix->spawn_elf_path && d->fname[0]) {
             char *argv[3] = { d->fname, (arg && arg[0]) ? (char *)arg : 0, 0 };
             int argc = (arg && arg[0]) ? 2 : 1;
+#ifdef __aarch64__
+            uint32_t pos0 = arm64_el0_log_pos();
+#endif
             int rc = g_asi->posix->spawn_elf_path(d->fname, argv, argc);
+#ifdef __aarch64__
+            wlf_emit_el0_log(pos0, puts);
+#endif
             return rc >= 0 ? 0 : -1;
         }
         if (puts) puts("Ring-3 ELF64 baslatici yok\n");

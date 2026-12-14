@@ -3,6 +3,14 @@
 Sürüm numarasının tek kaynağı [`version.json`](version.json)'dur; `Makefile` derleme
 anında okuyup `ARCTIAN_VERSION_STR` olarak gömer.
 
+## 1.5.1 — ARM64 (`aarch64`) Çift Mimari, Multi-SBC FDT, TLS 1.3 Ağ & `EL0` `.wlf` / Firefox
+
+- **ARM64 `kernel_plus/net/` + `mbedTLS` TLS 1.3 Yığını (`arch/aarch64/net_glue.c`, `kernel_plus/net/`, `kernel_plus/tls/`, `lib/crypto/mbedtls_port.c`, `Makefile`):** AArch64 çekirdek derlemesi ortak `kernel_plus/net/` (IPv4/IPv6/ARP/TCP/DNS/HTTP/HTTPS/güvenlik duvarı) ve `mbedTLS` TLS 1.3 yığınına bağlandı; BCM2711 GENET v5 Gigabit Ethernet (`genet_rpi4.c`) ve BCM43455 Wi-Fi (`sdio_brcm_rpi4.c`) adaptörleriyle tam ağ bağlantısı sağlandı.
+- **`PT_INTERP` `ld-musl-aarch64.so.1` & AArch64 `EL0` Sistem Çağrıları (`arch/aarch64/el0_posix.c`):** AArch64 `EL0` Ring-3 POSIX katmanına dinamik bağlayıcı (`PT_INTERP` → `/lib/ld-musl-aarch64.so.1`) yükleme ve Linux AArch64 `EL0` syscall dağıtımı (`openat`, `read`/`write`/`pread64`/`pwrite64`, `statx`/`newfstatat`/`getdents64`, `mmap`/`munmap`/`mprotect`/`brk`, `memfd_create`, `pipe2`, `dup3`, `fallocate`, `ftruncate` vb.) eklendi.
+- **Yerel `.wlf` Ring-3 Çalıştırıcısı & `/apps/rpi_diag.wlf` (`arch/aarch64/el0_posix.c`, `arch/aarch64/asi_arm64.c`, `sdk/rpi_diag/rpi_diag.c`):** `arm64_wlf_run_path` / `arm64_wlf_run_path_argv` ile AArch64 `EL0` alanında yerel `.wlf` yürütmesi eklendi; VFS başlangıç tohumu olarak `/apps/rpi_diag.wlf` yerleştirildi ve `/tmp/rpi_diag_report.txt` doğrulama raporu üretildi.
+- **Multi-SBC FDT Desteği (`arch/aarch64/fdt.c`):** Devicetree (`FDT`) ayrıştırıcısı ile **Raspberry Pi 3 (`BCM2837`)**, **Raspberry Pi 4 (`BCM2711`)**, **Raspberry Pi 5 (`BCM2712`)** ve **QEMU `virt`** kartları için donanım/MMIO taban adresi keşfi ve `make rpi4-img` Raspberry Pi Imager `.img` paketlemesi sağlandı.
+- **`firefox-aarch64.wlf` & Mimari Duyarlı Paket Çözümleme (`sdk/firefox/`, `desktop/wlf.c`, `desktop/apps/duckstore/main.c`):** Alpine `aarch64` çalışma zamanı, `arctian-wayland-aarch64.elf` ve `firefox_launcher-aarch64.elf` ile tek dosya `firefox-aarch64.wlf` derleme hattı eklendi; masaüstü `.wlf` başlatıcısı, `wf install` ve DuckStore katalog çözümleyicisi `x86_64` / `aarch64` mimarisine göre doğru paketi seçip kuracak şekilde güncellendi.
+
 ## 1.5.0 — Modüler `lib/` Yapısı, Arayüzsüz `Arctian-core` Ayrımı & Depo Hijyeni
 
 - **Modüler `lib/` Yeniden Yapılanması (`lib/{core,drivers,storage,fs,gfx,crypto,wolf}/`):** Ortak çekirdek ve kütüphane kaynakları sorumluluk alanlarına göre 7 alt modüle ayrıldı (`core`, `drivers`, `storage`, `fs`, `gfx`, `crypto`, `wolf`).

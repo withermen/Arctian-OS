@@ -3,6 +3,7 @@
 #include "dns.h"
 #include "ipv4.h"
 #include "clock.h"
+#include "kernel.h"
 #include <string.h>
 
 #define NTP_SERVER      "pool.ntp.org"
@@ -40,7 +41,7 @@ int ntp_sync(uint32_t timeout_ms) {
         ipv4_poll();
         got = ksock_recv(fd, rep, sizeof(rep));
         if (got >= 48) break;
-        for (volatile int w = 0; w < 2000; w++) __asm__ volatile("pause");
+        for (volatile int w = 0; w < 2000; w++) cpu_relax();
     }
     ksock_close(fd);
     if (got < 48) return -8;

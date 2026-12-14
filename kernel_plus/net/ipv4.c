@@ -4,7 +4,9 @@
 #include "udp.h"
 #include "dhcp.h"
 #include "net.h"
+#ifdef __x86_64__
 #include "pci.h"
+#endif
 #include "net_task.h"
 #include "firewall.h"
 #include "kernel.h"
@@ -61,6 +63,7 @@ void ipv4_set_default_gateway(const uint8_t gw[4]) {
     for (int i = 0; i < 4; i++) ipv4_config.gateway[i] = gw[i];
 }
 
+#ifdef __x86_64__
 bool ipv4_is_virtual_nic_for_dev(int drv_type, uint16_t vendor, uint16_t device) {
     if (drv_type == NET_TYPE_VIRTIO ||
         drv_type == NET_TYPE_RTL8139 ||
@@ -88,6 +91,16 @@ static bool ipv4_active_nic_is_virtual(void) {
     }
     return false;
 }
+#else
+bool ipv4_is_virtual_nic_for_dev(int drv_type, uint16_t vendor, uint16_t device) {
+    (void)drv_type; (void)vendor; (void)device;
+    return false;
+}
+
+static bool ipv4_active_nic_is_virtual(void) {
+    return false;
+}
+#endif
 
 void ipv4_config_dhcp(void) {
     /* Once gercek DHCP dene (kopru/NAT aglarinda dogru adresleri verir).
@@ -484,10 +497,7 @@ static int frag_feed(const ip_pkt_t *p, uint64_t now,
 static volatile uint32_t s_poll_busy;
 
 static int poll_enter(void) {
-    uint32_t busy;
-    __asm__ volatile("lock xchgl %0, %1"
-                     : "=r"(busy), "+m"(s_poll_busy) : "0"(1u) : "memory");
-    return busy == 0;
+    return __atomic_exchange_n(&s_poll_busy, 1u, __ATOMIC_ACQ_REL) == 0u;
 }
 
 int ipv4_poll_nested(void) { return s_poll_busy != 0; }
@@ -536,8 +546,7 @@ static void ipv4_drain(int handle_ip) {
 void ipv4_poll(void) {
     if (!poll_enter()) return;
     ipv4_drain(1);
-    s_poll_busy = 0;
-    __asm__ volatile("" ::: "memory");
+    __atomic_store_n(&s_poll_busy, 0u, __ATOMIC_RELEASE);
     net_task_yield_point();
 }
 
@@ -549,8 +558,7 @@ void ipv4_poll(void) {
 void ipv4_poll_arp_only(void) {
     if (!poll_enter()) return;      /* gercekten ic-ice: bekleme yok */
     ipv4_drain(0);
-    s_poll_busy = 0;
-    __asm__ volatile("" ::: "memory");
+    __atomic_store_n(&s_poll_busy, 0u, __ATOMIC_RELEASE);
 }
 
 /* ------------------------------------------------------------------ */

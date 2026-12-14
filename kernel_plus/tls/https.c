@@ -70,6 +70,7 @@ static char s_last_url[512];
 /* AFS baglandiginda tam CA deposunu (/etc/ssl/certs/ca-certificates.crt)
  * calisma aninda yukler; yoksa roots.c'deki 4 yedek kok CA ile devam eder. */
 static void https_try_load_disk_ca(void) {
+#ifdef __x86_64__
     if (s_disk_ca_loaded) return;
     if (afs_version() == 0 || afs_is_locked()) return;
 
@@ -95,6 +96,7 @@ static void https_try_load_disk_ca(void) {
         }
     }
     kfree(pem);
+#endif
 }
 
 static void cdbg(const char *tag, const char *s, int n) {
@@ -157,10 +159,13 @@ void https_init(void) {
      * hizli. Liste CPUID'e gore kurulur; CBC yedek olarak kalir. */
     static int s_ciphersuites[20];
     {
+        int aesni = 0;
+#ifdef __x86_64__
         uint32_t a, b, c, d;
         __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
                                  : "a"(1), "c"(0));
-        int aesni = ((c >> 25) & 1) && ((c >> 1) & 1);
+        aesni = ((c >> 25) & 1) && ((c >> 1) & 1);
+#endif
         int n = 0;
         if (aesni) {
             s_ciphersuites[n++] = MBEDTLS_TLS1_3_AES_128_GCM_SHA256;
