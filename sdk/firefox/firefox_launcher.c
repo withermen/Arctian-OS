@@ -39,7 +39,13 @@ extern char **environ;
 #define WAYLAND_SOCKET_PATH WAYLAND_RUNTIME_DIR "/" WAYLAND_SOCKET_NAME
 
 #define OPT_FIREFOX_DIR     "/opt/firefox"
+#ifdef ARCTIAN_FIREFOX_MOBILE
+#define FIREFOX_HOME_DIR    OPT_FIREFOX_DIR "/home-mobile"
+#define FIREFOX_PROFILE_DIR "arctian.mobile"
+#else
 #define FIREFOX_HOME_DIR    OPT_FIREFOX_DIR "/home"
+#define FIREFOX_PROFILE_DIR "arctian.default"
+#endif
 #define READY_MARKER_PATH   OPT_FIREFOX_DIR "/.ready_161"
 #define TMP_TAR_PATH        "/tmp/firefox_bundle.tar.gz"
 #define BUNDLED_WAYLAND_BIN OPT_FIREFOX_DIR "/usr/bin/arctian-wayland"
@@ -47,7 +53,11 @@ extern char **environ;
 #define FIREFOX_BIN         OPT_FIREFOX_DIR "/usr/lib/firefox/firefox"
 
 #if defined(__aarch64__)
+#ifdef ARCTIAN_FIREFOX_MOBILE
+#define FIREFOX_WLF_NAME      "firefox-mobile-aarch64.wlf"
+#else
 #define FIREFOX_WLF_NAME      "firefox-aarch64.wlf"
+#endif
 #define BUNDLED_LD_MUSL       OPT_FIREFOX_DIR "/lib/ld-musl-aarch64.so.1"
 #define SYSTEM_LD_MUSL        "/lib/ld-musl-aarch64.so.1"
 #define SYSTEM_LIBC_MUSL      "/lib/libc.musl-aarch64.so.1"
@@ -72,8 +82,13 @@ extern char **environ;
 #define STREAM_CHUNK_SZ     (256u * 1024u)
 #define STREAM_CHUNK_FALLBK (64u * 1024u)
 
+#ifdef ARCTIAN_FIREFOX_MOBILE
+#define PROG_WIN_W          440u
+#define PROG_WIN_H          216u
+#else
 #define PROG_WIN_W          520u
 #define PROG_WIN_H          216u
+#endif
 #define COL_FX_ORANGE       0xFFFF7139u
 #define COL_FX_PURPLE       0xFF9059FFu
 
@@ -209,8 +224,13 @@ static void draw_progress_ui(aui_win_t *win, int has_ui, int pct,
     aui_draw_text(win, cx + 31, cy + 31, "FX", AUI_COL_WHITE);
 
     /* Header & subtitle */
+#ifdef ARCTIAN_FIREFOX_MOBILE
+    aui_draw_text(win, cx + 74, cy + 20,
+                  "Firefox Mobile 161.0.1 (TR)", AUI_COL_TEXT);
+#else
     aui_draw_text(win, cx + 74, cy + 20,
                   "Firefox 161.0.1 (Türkçe)", AUI_COL_TEXT);
+#endif
     aui_draw_text(win, cx + 74, cy + 42,
                   "İlk açılış hazırlanıyor...",
                   AUI_COL_TEXT_DIM);
@@ -314,7 +334,7 @@ static int find_embedded_tar(int fd, uint64_t *tar_off_out, uint64_t *tar_sz_out
 
 static int open_self_wlf(int argc, char **argv,
                          uint64_t *tar_off_out, uint64_t *tar_sz_out) {
-    const char *candidates[10];
+    const char *candidates[16];
     int n = 0;
 
     candidates[n++] = "/proc/self/exe";
@@ -322,6 +342,13 @@ static int open_self_wlf(int argc, char **argv,
         candidates[n++] = argv[0];
     }
 #if defined(__aarch64__)
+#ifdef ARCTIAN_FIREFOX_MOBILE
+    candidates[n++] = "/apps/firefox-mobile-aarch64.wlf";
+    candidates[n++] = "C:/apps/firefox-mobile-aarch64.wlf";
+    candidates[n++] = "/data/local/tmp/arctian/apps/firefox-mobile-aarch64.wlf";
+    candidates[n++] = "/indirilenler/firefox-mobile-aarch64.wlf";
+    candidates[n++] = "/belgeler/firefox-mobile-aarch64.wlf";
+#endif
     candidates[n++] = "/apps/firefox-aarch64.wlf";
     candidates[n++] = "C:/apps/firefox-aarch64.wlf";
     candidates[n++] = "/apps/firefox.wlf";
@@ -433,7 +460,11 @@ static int install_embedded_runtime_if_needed(int argc, char **argv) {
 
     aui_win_t win;
     int has_ui = (aui_open(&win,
+#ifdef ARCTIAN_FIREFOX_MOBILE
+                           "Firefox Mobile 161 — İlk Açılış...",
+#else
                            "Firefox 161 — İlk Açılış Hazırlanıyor...",
+#endif
                            PROG_WIN_W, PROG_WIN_H) == 0);
 
     draw_progress_ui(&win, has_ui, 2,
@@ -682,6 +713,34 @@ static const ff_pref_t k_ff_default_prefs[] = {
     { "webgl.disabled", "false" },
     { "gfx.webrender.software", "true" },
     { "toolkit.legacyUserProfileCustomizations.stylesheets", "true" },
+#ifdef ARCTIAN_FIREFOX_MOBILE
+    { "general.useragent.override", "\"Mozilla/5.0 (Android 15; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0\"" },
+    { "dom.meta-viewport.enabled", "true" },
+    { "apz.allow_zooming", "true" },
+    { "apz.allow_double_tap_zooming", "true" },
+    { "apz.touch_start_tolerance", "\"0.1\"" },
+    { "apz.overscroll.enabled", "true" },
+    { "apz.drag.enabled", "true" },
+    { "apz.gtk.pangesture.enabled", "true" },
+    { "dom.w3c_touch_events.enabled", "1" },
+    { "browser.uidensity", "2" },
+    { "browser.compactmode.show", "true" },
+    { "browser.toolbars.bookmarks.visibility", "\"never\"" },
+    { "browser.tabs.inTitlebar", "0" },
+    { "browser.tabs.drawInTitlebar", "false" },
+    { "browser.uiCustomization.state", "\"{\\\"placements\\\":{\\\"widget-overflow-fixed-list\\\":[],\\\"unified-extensions-area\\\":[],\\\"nav-bar\\\":[\\\"back-button\\\",\\\"forward-button\\\",\\\"reload-button\\\",\\\"urlbar-container\\\",\\\"new-tab-button\\\",\\\"alltabs-button\\\",\\\"PanelUI-button\\\"],\\\"toolbar-menubar\\\":[\\\"menubar-items\\\"],\\\"TabsToolbar\\\":[\\\"tabbrowser-tabs\\\",\\\"new-tab-button\\\"],\\\"PersonalToolbar\\\":[]},\\\"seen\\\":[\\\"developer-button\\\"],\\\"dirtyAreaCache\\\":[\\\"nav-bar\\\",\\\"TabsToolbar\\\",\\\"PersonalToolbar\\\"],\\\"currentVersion\\\":20,\\\"newElementCount\\\":0}\"" },
+    { "ui.systemUsesDarkTheme", "1" },
+    { "browser.theme.content-theme", "0" },
+    { "browser.theme.toolbar-theme", "0" },
+    { "extensions.activeThemeID", "\"firefox-compact-dark@mozilla.org\"" },
+    { "intl.locale.requested", "\"tr,en-US\"" },
+    { "extensions.autoDisableScopes", "0" },
+    { "extensions.enabledScopes", "15" },
+    { "browser.shell.checkDefaultBrowser", "false" },
+    { "browser.aboutwelcome.enabled", "false" },
+    { "browser.startup.homepage", "\"about:home\"" },
+    { "datareporting.policy.firstRunURL", "\"\"" },
+#endif
 };
 
 #define FF_NUM_DEFAULT_PREFS (sizeof(k_ff_default_prefs) / sizeof(k_ff_default_prefs[0]))
@@ -753,7 +812,7 @@ static void ensure_js_prefs(const char *path, const char *fn_name) {
 
     for (size_t i = 0; i < FF_NUM_DEFAULT_PREFS; i++) {
         if (!missing[i]) continue;
-        char line[256];
+        char line[1024];
         int n = snprintf(line, sizeof(line), "%s(\"%s\", %s);\n",
                          fn_name, k_ff_default_prefs[i].key, k_ff_default_prefs[i].val);
         if (n > 0 && (size_t)n < sizeof(line)) {
@@ -765,6 +824,129 @@ static void ensure_js_prefs(const char *path, const char *fn_name) {
     free(existing);
 }
 
+#ifdef ARCTIAN_FIREFOX_MOBILE
+static void resolve_mobile_geometry(int *out_w, int *out_h) {
+    int portrait = 1;
+    const char *mp = getenv("ARCTIAN_MOBILE_PORTRAIT");
+    const char *mo = getenv("ARCTIAN_MOBILE_ORIENTATION");
+    if (mo && strcmp(mo, "landscape") == 0) {
+        portrait = 0;
+    } else if (mo && strcmp(mo, "portrait") == 0) {
+        portrait = 1;
+    } else if (mp && strcmp(mp, "0") == 0) {
+        portrait = 0;
+    }
+
+    int w = portrait ? 480 : 800;
+    int h = portrait ? 800 : 480;
+
+    const char *ew = getenv("ARCTIAN_MOBILE_WIDTH");
+    const char *eh = getenv("ARCTIAN_MOBILE_HEIGHT");
+    if (ew && atoi(ew) > 0) w = atoi(ew);
+    if (eh && atoi(eh) > 0) h = atoi(eh);
+
+    *out_w = w;
+    *out_h = h;
+}
+
+static void ensure_mobile_userchrome(const char *profile_dir) {
+    char chrome_dir[512];
+    int n = snprintf(chrome_dir, sizeof(chrome_dir), "%s/chrome", profile_dir);
+    if (n <= 0 || (size_t)n >= sizeof(chrome_dir)) return;
+    if (ensure_dir(chrome_dir, 0755) != 0) return;
+
+    char css_path[512];
+    n = snprintf(css_path, sizeof(css_path), "%s/userChrome.css", chrome_dir);
+    if (n <= 0 || (size_t)n >= sizeof(css_path)) return;
+
+    struct stat st;
+    if (stat(css_path, &st) == 0 && st.st_size > 0) return;
+
+    int fd = open(css_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+
+    static const char mobile_css[] =
+        "/* Arctian Mobile Firefox - One UI 9 Dark Glass Touch Theme */\n"
+        ":root {\n"
+        "  --toolbar-bgcolor: rgba(15, 23, 42, 0.90) !important;\n"
+        "  --toolbar-color: #F1F5F9 !important;\n"
+        "  --lwt-accent-color: #0B0F19 !important;\n"
+        "  --urlbar-box-bgcolor: rgba(30, 41, 59, 0.86) !important;\n"
+        "  --urlbar-box-focus-bgcolor: rgba(30, 41, 59, 0.96) !important;\n"
+        "  --toolbarbutton-border-radius: 12px !important;\n"
+        "}\n"
+        "#toolbar-menubar, #PersonalToolbar, toolbarspring,\n"
+        "#fxa-toolbar-menu-button, #save-to-pocket-button,\n"
+        "#home-button, #library-button, #star-button-box {\n"
+        "  display: none !important;\n"
+        "}\n"
+        "#navigator-toolbox {\n"
+        "  background: rgba(11, 15, 25, 0.92) !important;\n"
+        "  border-bottom: 1px solid rgba(56, 189, 248, 0.22) !important;\n"
+        "}\n"
+        "#TabsToolbar {\n"
+        "  min-height: 34px !important;\n"
+        "  padding: 2px 4px !important;\n"
+        "}\n"
+        ".tabbrowser-tab {\n"
+        "  min-height: 30px !important;\n"
+        "  max-width: 170px !important;\n"
+        "  border-radius: 10px !important;\n"
+        "}\n"
+        "#nav-bar {\n"
+        "  min-height: 48px !important;\n"
+        "  padding: 4px 6px !important;\n"
+        "  background: rgba(15, 23, 42, 0.88) !important;\n"
+        "}\n"
+        "#nav-bar toolbarbutton {\n"
+        "  min-width: 38px !important;\n"
+        "  min-height: 38px !important;\n"
+        "  padding: 6px !important;\n"
+        "  border-radius: 12px !important;\n"
+        "}\n"
+        "#urlbar-container {\n"
+        "  min-height: 40px !important;\n"
+        "  padding-inline: 4px !important;\n"
+        "}\n"
+        "#urlbar {\n"
+        "  min-height: 38px !important;\n"
+        "  font-size: 14px !important;\n"
+        "}\n"
+        "#urlbar-background {\n"
+        "  border-radius: 19px !important;\n"
+        "  background: rgba(30, 41, 59, 0.88) !important;\n"
+        "  border: 1px solid rgba(148, 163, 184, 0.25) !important;\n"
+        "}\n"
+        "#urlbar[focused=\"true\"] #urlbar-background {\n"
+        "  border-color: #38BDF8 !important;\n"
+        "}\n";
+    (void)write_full(fd, mobile_css, sizeof(mobile_css) - 1);
+    close(fd);
+}
+
+static void ensure_mobile_xulstore(const char *profile_dir) {
+    char xul_path[512];
+    int n = snprintf(xul_path, sizeof(xul_path), "%s/xulstore.json", profile_dir);
+    if (n <= 0 || (size_t)n >= sizeof(xul_path)) return;
+
+    int w = 480, h = 800;
+    resolve_mobile_geometry(&w, &h);
+
+    char json_buf[256];
+    int jn = snprintf(
+        json_buf, sizeof(json_buf),
+        "{\"chrome://browser/content/browser.xhtml\":{\"main-window\":{\"width\":\"%d\",\"height\":\"%d\",\"sizemode\":\"normal\"}}}\n",
+        w, h);
+    if (jn <= 0 || (size_t)jn >= sizeof(json_buf)) return;
+
+    int fd = open(xul_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        (void)write_full(fd, json_buf, (size_t)jn);
+        close(fd);
+    }
+}
+#endif
+
 static void ensure_profile_user_js(const char *profile_dir) {
     if (!profile_dir || !profile_dir[0]) return;
     if (ensure_dir(profile_dir, 0755) != 0) return;
@@ -774,11 +956,20 @@ static void ensure_profile_user_js(const char *profile_dir) {
     if (n > 0 && (size_t)n < sizeof(user_js)) {
         ensure_js_prefs(user_js, "user_pref");
     }
+#ifdef ARCTIAN_FIREFOX_MOBILE
+    char prefs_js[512];
+    n = snprintf(prefs_js, sizeof(prefs_js), "%s/prefs.js", profile_dir);
+    if (n > 0 && (size_t)n < sizeof(prefs_js)) {
+        ensure_js_prefs(prefs_js, "user_pref");
+    }
+    ensure_mobile_userchrome(profile_dir);
+    ensure_mobile_xulstore(profile_dir);
+#endif
 }
 
 static void ensure_default_profile(const char *mozilla_ff_dir) {
     char def_prof[512];
-    int n = snprintf(def_prof, sizeof(def_prof), "%s/arctian.default", mozilla_ff_dir);
+    int n = snprintf(def_prof, sizeof(def_prof), "%s/%s", mozilla_ff_dir, FIREFOX_PROFILE_DIR);
     if (n > 0 && (size_t)n < sizeof(def_prof)) {
         ensure_profile_user_js(def_prof);
     }
@@ -800,7 +991,7 @@ static void ensure_default_profile(const char *mozilla_ff_dir) {
         "[Profile0]\n"
         "Name=default\n"
         "IsRelative=1\n"
-        "Path=arctian.default\n"
+        "Path=" FIREFOX_PROFILE_DIR "\n"
         "Default=1\n";
     (void)write_full(fd, ini_body, sizeof(ini_body) - 1);
     close(fd);
@@ -810,7 +1001,11 @@ static void ensure_firefox_prefs(int argc, char **argv) {
     struct stat st;
     static const char defaults_pref_dir[] = OPT_FIREFOX_DIR "/usr/lib/firefox/defaults/pref";
     if (stat(defaults_pref_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+#ifdef ARCTIAN_FIREFOX_MOBILE
+        ensure_js_prefs(OPT_FIREFOX_DIR "/usr/lib/firefox/defaults/pref/arctian_mobile.js", "pref");
+#else
         ensure_js_prefs(OPT_FIREFOX_DIR "/usr/lib/firefox/defaults/pref/arctian_webgl.js", "pref");
+#endif
     }
 
     /* Ensure user.js for any explicit --profile / -profile argument */
@@ -896,6 +1091,19 @@ static void set_firefox_env(void) {
            OPT_FIREFOX_DIR "/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders", 1);
     setenv("MOZ_DISABLE_WAYLAND_PROXY", "1", 1);
     setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+#ifdef ARCTIAN_FIREFOX_MOBILE
+    setenv("ARCTIAN_MOBILE_PORTRAIT", "1", 0);
+    setenv("MOZ_USE_XINPUT2", "1", 1);
+    {
+        int mw = 480, mh = 800;
+        char buf_w[16], buf_h[16];
+        resolve_mobile_geometry(&mw, &mh);
+        snprintf(buf_w, sizeof(buf_w), "%d", mw);
+        snprintf(buf_h, sizeof(buf_h), "%d", mh);
+        setenv("ARCTIAN_WAYLAND_W", buf_w, 0);
+        setenv("ARCTIAN_WAYLAND_H", buf_h, 0);
+    }
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -924,6 +1132,49 @@ int main(int argc, char **argv) {
     start_wayland_compositor_if_needed();
 
     int extra = (argc > 1) ? (argc - 1) : 0;
+#ifdef ARCTIAN_FIREFOX_MOBILE
+    int has_profile_arg = 0;
+    int has_size_arg = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!argv[i]) continue;
+        if (strcmp(argv[i], "--profile") == 0 || strcmp(argv[i], "-profile") == 0 ||
+            strncmp(argv[i], "--profile=", 10) == 0 || strncmp(argv[i], "-profile=", 9) == 0 ||
+            strcmp(argv[i], "-P") == 0) {
+            has_profile_arg = 1;
+        }
+        if (strcmp(argv[i], "-width") == 0 || strcmp(argv[i], "-height") == 0) {
+            has_size_arg = 1;
+        }
+    }
+    int mob_w = 480, mob_h = 800;
+    resolve_mobile_geometry(&mob_w, &mob_h);
+    char mob_w_str[16], mob_h_str[16];
+    snprintf(mob_w_str, sizeof(mob_w_str), "%d", mob_w);
+    snprintf(mob_h_str, sizeof(mob_h_str), "%d", mob_h);
+    static const char mob_prof_path[] = FIREFOX_HOME_DIR "/.mozilla/firefox/" FIREFOX_PROFILE_DIR;
+
+    char **ff_argv = (char **)calloc((size_t)(extra + 8), sizeof(char *));
+    if (!ff_argv) {
+        fprintf(stderr, "[firefox_launcher] out of memory\n");
+        return 1;
+    }
+    int idx = 0;
+    ff_argv[idx++] = (char *)FIREFOX_BIN;
+    if (!has_profile_arg) {
+        ff_argv[idx++] = "-profile";
+        ff_argv[idx++] = (char *)mob_prof_path;
+    }
+    if (!has_size_arg) {
+        ff_argv[idx++] = "-width";
+        ff_argv[idx++] = mob_w_str;
+        ff_argv[idx++] = "-height";
+        ff_argv[idx++] = mob_h_str;
+    }
+    for (int i = 1; i < argc; i++) {
+        ff_argv[idx++] = argv[i];
+    }
+    ff_argv[idx] = NULL;
+#else
     char **ff_argv = (char **)calloc((size_t)(extra + 2), sizeof(char *));
     if (!ff_argv) {
         fprintf(stderr, "[firefox_launcher] out of memory\n");
@@ -934,6 +1185,7 @@ int main(int argc, char **argv) {
         ff_argv[i] = argv[i];
     }
     ff_argv[extra + 1] = NULL;
+#endif
 
     execve(FIREFOX_BIN, ff_argv, environ);
     fprintf(stderr, "[firefox_launcher] execve(%s) failed: %s\n",

@@ -531,11 +531,13 @@ void qc_init(void);               /* panelleri/perde katmanlarini kurar */
 void qc_reinit(void);             /* kabuk yeniden kurulunca cagrilir */
 void qc_destroy(void);            /* yikici olmayan yeniden kurulum oncesi temizlik */
 void qc_close_panels(void);       /* acik hizli ayar/bildirim panellerini gizle */
+int  qc_is_open(void);            /* hizli ayarlar veya bildirim merkezi aciksa 1 */
 void qc_show_quick(void);         /* hizli ayarlar panelini ac/kapa */
 void qc_show_notif(void);         /* bildirim merkezini ac/kapa */
 void qc_show_quick_at(int from_top);  /* ustbar/dock konumuna gore hizli ayarlar */
 void qc_show_notif_at(int from_top);  /* ustbar/dock konumuna gore bildirimler */
 void qc_osd(const char *label, int pct);  /* 1.5 sn ses/parlaklik gostergesi */
+void qc_vol_step(int delta);              /* ses seviyesini +/- delta adim degistir + OSD */
 void qc_notify_add(const char *title, const char *msg);  /* bildirim yigina */
 int  qc_unread_count(void);   /* okunmamis bildirim sayisi (rozet) */
 void qc_unread_clear(void);   /* merkez acilinca sayaci sifirla */

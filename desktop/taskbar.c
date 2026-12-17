@@ -155,11 +155,12 @@ void tb_show_desk_menu(int x, int y, const arctian_app_t *a) {
     lv_obj_add_event_cb(g_tb_menu, tb_menu_overlay_cb, LV_EVENT_CLICKED, 0);
 
     lv_obj_t *p = lv_obj_create(g_tb_menu);
-    base_obj(p, ADL_SURFACE, ui_s(10), ADL_BORDER);
-    lv_obj_set_style_bg_opa(p, 250, 0);
-    lv_obj_set_style_shadow_width(p, ui_s(16), 0);
+    base_obj(p, ADL_SURFACE, ui_s(18), ADL_BORDER);
+    lv_obj_set_style_bg_opa(p, 240, 0);
+    lv_obj_set_style_border_opa(p, (adl_light() || adl_contrast()) ? 160 : 48, 0);
+    lv_obj_set_style_shadow_width(p, ui_s(22), 0);
     lv_obj_set_style_shadow_color(p, lv_color_hex(0), 0);
-    lv_obj_set_style_shadow_opa(p, 150, 0);
+    lv_obj_set_style_shadow_opa(p, 120, 0);
     lv_obj_set_size(p, ui_s(280), ui_s(68));
     lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
     int sw = g_asi->gfx->width(), sh = g_asi->gfx->height();
@@ -194,11 +195,12 @@ void tb_show_app_menu(int x, int y, const arctian_app_t *a) {
     lv_obj_add_event_cb(g_tb_menu, tb_menu_overlay_cb, LV_EVENT_CLICKED, 0);
 
     lv_obj_t *p = lv_obj_create(g_tb_menu);
-    base_obj(p, ADL_SURFACE, ui_s(10), ADL_BORDER);
-    lv_obj_set_style_bg_opa(p, 250, 0);
-    lv_obj_set_style_shadow_width(p, ui_s(16), 0);
+    base_obj(p, ADL_SURFACE, ui_s(18), ADL_BORDER);
+    lv_obj_set_style_bg_opa(p, 240, 0);
+    lv_obj_set_style_border_opa(p, (adl_light() || adl_contrast()) ? 160 : 48, 0);
+    lv_obj_set_style_shadow_width(p, ui_s(22), 0);
     lv_obj_set_style_shadow_color(p, lv_color_hex(0), 0);
-    lv_obj_set_style_shadow_opa(p, 150, 0);
+    lv_obj_set_style_shadow_opa(p, 120, 0);
     lv_obj_set_size(p, ui_s(280), mh);
     lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
     int sw = g_asi->gfx->width(), sh = g_asi->gfx->height();
@@ -253,7 +255,7 @@ void tb_menu_button(lv_obj_t *p, int idx, const char *txt, lv_event_cb_t cb) {
     lv_obj_t *b = lv_button_create(p);
     lv_obj_set_size(b, ui_s(256), ui_s(44));
     lv_obj_set_pos(b, ui_s(12), ui_s(12) + idx * ui_s(52));
-    lv_obj_set_style_radius(b, ui_s(10), 0);
+    lv_obj_set_style_radius(b, ui_s(12), 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(ADL_SURFACE_2), 0);
     lv_obj_t *l = label(b, txt, ADL_TEXT);
     lv_font_t *mf = adl_font_get(ui_s(22));
@@ -284,11 +286,12 @@ void tb_show_menu(int x, const char *title) {
     lv_obj_add_event_cb(g_tb_menu, tb_menu_overlay_cb, LV_EVENT_CLICKED, 0);
 
     lv_obj_t *p = lv_obj_create(g_tb_menu);
-    base_obj(p, ADL_SURFACE, ui_s(10), ADL_BORDER);
-    lv_obj_set_style_bg_opa(p, 250, 0);
-    lv_obj_set_style_shadow_width(p, ui_s(16), 0);
+    base_obj(p, ADL_SURFACE, ui_s(18), ADL_BORDER);
+    lv_obj_set_style_bg_opa(p, 240, 0);
+    lv_obj_set_style_border_opa(p, (adl_light() || adl_contrast()) ? 160 : 48, 0);
+    lv_obj_set_style_shadow_width(p, ui_s(22), 0);
     lv_obj_set_style_shadow_color(p, lv_color_hex(0), 0);
-    lv_obj_set_style_shadow_opa(p, 150, 0);
+    lv_obj_set_style_shadow_opa(p, 120, 0);
     lv_obj_set_size(p, ui_s(280), mh);
     lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
     int sw = g_asi->gfx->width();
@@ -392,16 +395,16 @@ static void tb_style_net_panel(int from_top) {
     if (y < 6) y = 6;
 
     int light_ui = adl_light() || adl_contrast();
-    lv_obj_set_style_bg_color(panel, lv_color_hex(light_ui ? ADL_SURFACE : 0x111520u), 0);
-    lv_obj_set_style_bg_opa(panel, light_ui ? 236 : 228, 0);
+    lv_obj_set_style_bg_color(panel, lv_color_hex(light_ui ? ADL_SURFACE : 0x121621u), 0);
+    lv_obj_set_style_bg_opa(panel, adl_contrast() ? 255 : (light_ui ? 236 : 212), 0);
     lv_obj_set_style_border_color(panel, lv_color_hex(light_ui ? ADL_BORDER : 0xFFFFFFu), 0);
-    lv_obj_set_style_border_opa(panel, light_ui ? 160 : 34, 0);
+    lv_obj_set_style_border_opa(panel, light_ui ? 160 : 41, 0);
     lv_obj_set_style_border_width(panel, 1, 0);
-    lv_obj_set_style_radius(panel, dk_s(20), 0);
-    lv_obj_set_style_shadow_width(panel, dk_s(22), 0);
+    lv_obj_set_style_radius(panel, dk_s(26), 0);
+    lv_obj_set_style_shadow_width(panel, dk_s(28), 0);
     lv_obj_set_style_shadow_color(panel, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_shadow_opa(panel, 68, 0);
-    lv_obj_set_style_shadow_ofs_y(panel, dk_s(6), 0);
+    lv_obj_set_style_shadow_opa(panel, 112, 0);
+    lv_obj_set_style_shadow_ofs_y(panel, dk_s(8), 0);
 
     lv_obj_set_align(panel, LV_ALIGN_TOP_LEFT);
     lv_obj_set_x(panel, x);
@@ -463,12 +466,14 @@ static void group_add(lv_obj_t *o) {
 
 static lv_obj_t *s_topbar = 0;
 static lv_obj_t *s_top_title = 0;
+static lv_obj_t *s_top_dot = 0;
 static lv_obj_t *s_top_clock = 0;
 static lv_obj_t *s_top_rbtns[3];
 static lv_obj_t *s_top_wsep = 0;
 static lv_obj_t *s_top_wmin = 0;
 static lv_obj_t *s_top_wmax = 0;
 static lv_obj_t *s_top_wclose = 0;
+static lv_obj_t *s_tb_top_edge = 0;
 static int       s_top_wctrl_vis = -1;
 static int       s_top_mode = 0;
 static int       s_tb_locked = 0;
@@ -502,6 +507,7 @@ void tb_topbar_destroy(void) {
         s_topbar = 0;
     }
     s_top_title = 0;
+    s_top_dot = 0;
     s_top_clock = 0;
     for (int i = 0; i < 3; i++) s_top_rbtns[i] = 0;
     s_top_wsep = 0;
@@ -531,7 +537,7 @@ static lv_obj_t *top_make_wctrl_btn(lv_obj_t *bar, int bw, int bh,
     lv_obj_t *b = lv_obj_create(bar);
     lv_obj_remove_style_all(b);
     lv_obj_set_size(b, bw, bh);
-    lv_obj_set_style_radius(b, dk_s(7), 0);
+    lv_obj_set_style_radius(b, dk_s(8), 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(hov_col), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(hov_col), LV_STATE_HOVERED);
@@ -589,12 +595,14 @@ void tb_reset_objects(void) {
     if (s_topbar) lv_anim_delete(s_topbar, tb_slide_cb);
     s_topbar = 0;
     s_top_title = 0;
+    s_top_dot = 0;
     s_top_clock = 0;
     for (int i = 0; i < 3; i++) s_top_rbtns[i] = 0;
     s_top_wsep = 0;
     s_top_wmin = 0;
     s_top_wmax = 0;
     s_top_wclose = 0;
+    s_tb_top_edge = 0;
     s_top_wctrl_vis = -1;
     s_top_mode = 0;
     s_tb_locked = 0;
@@ -636,6 +644,12 @@ void tb_layout(void) {
     int u = 8;
 
     lv_obj_set_size(g_taskbar, dk_s(w_du), dk_s(60));
+    if (s_tb_top_edge) {
+        int ew = dk_s(w_du) - dk_s(52);
+        if (ew < dk_s(40)) ew = dk_s(w_du) - dk_s(16);
+        lv_obj_set_size(s_tb_top_edge, ew, 1);
+        lv_obj_align(s_tb_top_edge, LV_ALIGN_TOP_MID, 0, 1);
+    }
 
     lv_obj_set_pos(g_tb_logo, dk_s(u), dk_s(8));       u += 44 + 8;
     lv_obj_set_pos(g_tb_search, dk_s(u), dk_s(10));    u += 200 + 14;
@@ -729,11 +743,11 @@ void tb_rebuild_icons(void) {
         adl_focus_ring_attach(t);   /* remove_style_all halkayi siler */
         lv_obj_set_size(t, TB_IC, TB_IC);
         lv_obj_set_pos(t, dk_s(i * 48), 0);
-        lv_obj_set_style_radius(t, dk_s(8), 0);
-        lv_obj_set_style_bg_color(t, lv_color_hex(DK_TEXT), 0);
+        lv_obj_set_style_radius(t, dk_s(13), 0);
+        lv_obj_set_style_bg_color(t, lv_color_hex(0xFFFFFFu), 0);
         lv_obj_set_style_bg_opa(t, focused ? DK_SEL_OPA : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_bg_opa(t, DK_HOVER_OPA, LV_STATE_HOVERED);
-        lv_obj_set_style_bg_opa(t, DK_PRESS_OPA, LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(t, 40, LV_STATE_HOVERED);
+        lv_obj_set_style_bg_opa(t, 56, LV_STATE_PRESSED);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
         if (g_desktop_group) lv_group_add_obj(g_desktop_group, t);
 
@@ -744,19 +758,22 @@ void tb_rebuild_icons(void) {
         lv_obj_center(gl);
         lv_obj_add_event_cb(t, tb_btn_click_cb, LV_EVENT_CLICKED, s->title);
 
-        /* Alt gosterge: odaktaki 16x2 accent, calisan 6x2 text-muted.
-         * Kutu icinde ortalı; alt kenardan 3 px yukarida. */
+        /* Alt gosterge: One UI 9 parlayan accent hap (odakta daha genis) */
         if (wr) {
-            int iw = focused ? 16 : 6;
+            int iw = focused ? 14 : 8;
+            int ih = dk_s(3);
+            if (ih < 2) ih = 2;
             lv_obj_t *ind = lv_obj_create(t);
             lv_obj_remove_style_all(ind);
             lv_obj_remove_flag(ind, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_style_radius(ind, 0, 0);
-            lv_obj_set_style_bg_color(ind,
-                lv_color_hex(focused ? DK_ACCENT : DK_MUTED), 0);
-            lv_obj_set_style_bg_opa(ind, LV_OPA_COVER, 0);
-            lv_obj_set_size(ind, dk_s(iw), dk_s(2));
-            lv_obj_align(ind, LV_ALIGN_BOTTOM_MID, 0, -dk_s(3));
+            lv_obj_set_style_radius(ind, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(ind, lv_color_hex(ADL_ACCENT), 0);
+            lv_obj_set_style_bg_opa(ind, focused ? LV_OPA_COVER : 190, 0);
+            lv_obj_set_style_shadow_width(ind, dk_s(8), 0);
+            lv_obj_set_style_shadow_color(ind, lv_color_hex(ADL_ACCENT), 0);
+            lv_obj_set_style_shadow_opa(ind, focused ? 220 : 120, 0);
+            lv_obj_set_size(ind, dk_s(iw), ih);
+            lv_obj_align(ind, LV_ALIGN_BOTTOM_MID, 0, -dk_s(2));
         }
         s->btn = t;
     }
@@ -847,32 +864,44 @@ void build_taskbar(lv_obj_t *scr) {
     if (s_f_date) lv_tiny_ttf_set_size(s_f_date, dk_s(12));
     if (s_f_search) lv_tiny_ttf_set_size(s_f_search, dk_s(14));
 
-    /* ---- Dock zemini: Liquid Glass, hizli yari-saydam cam + parlak kenarlik ---- */
+    /* ---- Dock zemini: One UI 9 Liquid Frosted Glass ---- */
+    int dk_light = adl_light() || adl_contrast();
     g_taskbar = lv_obj_create(scr);
-    base_obj(g_taskbar, adl_contrast() ? ADL_SURFACE : 0x111520u,
-             dk_s(20), adl_contrast() ? ADL_BORDER : 0xFFFFFFu);
-    lv_obj_set_style_bg_opa(g_taskbar, 222, 0);
+    base_obj(g_taskbar,
+             dk_light ? ADL_SURFACE : 0x121621u,
+             dk_s(26),
+             dk_light ? ADL_BORDER : 0xFFFFFFu);
+    lv_obj_set_style_bg_opa(g_taskbar, adl_contrast() ? 255 : (dk_light ? 232 : 206), 0);
     lv_obj_set_style_border_width(g_taskbar, 1, 0);
-    lv_obj_set_style_border_opa(g_taskbar, adl_contrast() ? 140 : 32, 0);
-    lv_obj_set_style_shadow_width(g_taskbar, dk_s(22), 0);
+    lv_obj_set_style_border_opa(g_taskbar, adl_contrast() ? 180 : (dk_light ? 150 : 42), 0);
+    lv_obj_set_style_shadow_width(g_taskbar, dk_s(28), 0);
     lv_obj_set_style_shadow_color(g_taskbar, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_shadow_opa(g_taskbar, 68, 0);
-    lv_obj_set_style_shadow_ofs_y(g_taskbar, dk_s(6), 0);
+    lv_obj_set_style_shadow_opa(g_taskbar, 112, 0);
+    lv_obj_set_style_shadow_ofs_y(g_taskbar, dk_s(8), 0);
     lv_obj_set_style_blur_backdrop(g_taskbar, false, 0);
     lv_obj_set_style_pad_all(g_taskbar, 0, 0);
     lv_obj_remove_flag(g_taskbar, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(g_taskbar, dk_s(596), dk_s(60));
     lv_obj_align(g_taskbar, LV_ALIGN_BOTTOM_MID, 0, -TB_Y_OFF);
 
+    /* Ince ust cam parlakligi (One UI 9 specular top edge) */
+    s_tb_top_edge = lv_obj_create(g_taskbar);
+    lv_obj_remove_style_all(s_tb_top_edge);
+    lv_obj_remove_flag(s_tb_top_edge, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_tb_top_edge, dk_s(596) - dk_s(52), 1);
+    lv_obj_set_style_bg_color(s_tb_top_edge, lv_color_hex(0xFFFFFFu), 0);
+    lv_obj_set_style_bg_opa(s_tb_top_edge, dk_light ? 140 : 62, 0);
+    lv_obj_align(s_tb_top_edge, LV_ALIGN_TOP_MID, 0, 1);
+
     /* ---- Baslat dugmesi 44x44, logo 36x36 ---- */
     g_tb_logo = lv_obj_create(g_taskbar);
     lv_obj_remove_style_all(g_tb_logo);
     lv_obj_set_size(g_tb_logo, TB_LOGO, TB_LOGO);
-    lv_obj_set_style_radius(g_tb_logo, dk_s(8), 0);
-    lv_obj_set_style_bg_color(g_tb_logo, lv_color_hex(DK_TEXT), 0);
+    lv_obj_set_style_radius(g_tb_logo, dk_s(13), 0);
+    lv_obj_set_style_bg_color(g_tb_logo, lv_color_hex(0xFFFFFFu), 0);
     lv_obj_set_style_bg_opa(g_tb_logo, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(g_tb_logo, DK_HOVER_OPA, LV_STATE_HOVERED);
-    lv_obj_set_style_bg_opa(g_tb_logo, DK_PRESS_OPA, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(g_tb_logo, 40, LV_STATE_HOVERED);
+    lv_obj_set_style_bg_opa(g_tb_logo, 56, LV_STATE_PRESSED);
     lv_obj_add_flag(g_tb_logo, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(g_tb_logo, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(g_tb_logo, start_btn_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
@@ -881,17 +910,18 @@ void build_taskbar(lv_obj_t *scr) {
         lv_obj_center(lg);
     }
 
-    /* ---- Arama alani 200x40, cam hap, radius 12 ---- */
+    /* ---- Arama alani 200x40, One UI 9 cam hap (radius 999) ---- */
     g_tb_search = lv_obj_create(g_taskbar);
     lv_obj_remove_style_all(g_tb_search);
-    lv_obj_set_style_bg_color(g_tb_search, lv_color_hex(0x1B2233u), 0);
-    lv_obj_set_style_bg_opa(g_tb_search, 210, 0);
-    lv_obj_set_style_bg_color(g_tb_search, lv_color_hex(0x252F46u),
+    lv_obj_set_style_bg_color(g_tb_search, lv_color_hex(dk_light ? ADL_SURFACE_2 : 0x0A0E18u), 0);
+    lv_obj_set_style_bg_opa(g_tb_search, dk_light ? 230 : 156, 0);
+    lv_obj_set_style_bg_color(g_tb_search, lv_color_hex(dk_light ? ADL_BORDER : 0x161E30u),
                               LV_STATE_HOVERED);
-    lv_obj_set_style_radius(g_tb_search, dk_s(12), 0);
+    lv_obj_set_style_bg_opa(g_tb_search, dk_light ? 230 : 185, LV_STATE_HOVERED);
+    lv_obj_set_style_radius(g_tb_search, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(g_tb_search, 1, 0);
-    lv_obj_set_style_border_color(g_tb_search, lv_color_hex(0xFFFFFFu), 0);
-    lv_obj_set_style_border_opa(g_tb_search, 18, 0);
+    lv_obj_set_style_border_color(g_tb_search, lv_color_hex(dk_light ? ADL_BORDER : 0xFFFFFFu), 0);
+    lv_obj_set_style_border_opa(g_tb_search, dk_light ? 140 : 36, 0);
     lv_obj_set_size(g_tb_search, TB_SRCH_W, TB_SRCH_H);
     lv_obj_remove_flag(g_tb_search, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(g_tb_search, LV_OBJ_FLAG_CLICKABLE);
@@ -940,11 +970,11 @@ void build_taskbar(lv_obj_t *scr) {
     lv_obj_remove_style_all(g_tb_status);
     lv_obj_remove_flag(g_tb_status, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(g_tb_status, TB_STATUS_W, TB_IC);
-    lv_obj_set_style_radius(g_tb_status, dk_s(8), 0);
-    lv_obj_set_style_bg_color(g_tb_status, lv_color_hex(DK_TEXT), 0);
+    lv_obj_set_style_radius(g_tb_status, dk_s(13), 0);
+    lv_obj_set_style_bg_color(g_tb_status, lv_color_hex(0xFFFFFFu), 0);
     lv_obj_set_style_bg_opa(g_tb_status, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(g_tb_status, DK_HOVER_OPA, LV_STATE_HOVERED);
-    lv_obj_set_style_bg_opa(g_tb_status, DK_PRESS_OPA, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(g_tb_status, 40, LV_STATE_HOVERED);
+    lv_obj_set_style_bg_opa(g_tb_status, 56, LV_STATE_PRESSED);
     {
         lv_obj_t *wifi = make_icon(g_tb_status, SVG_DK_WIFI, dk_s(20));
         lv_obj_align(wifi, LV_ALIGN_LEFT_MID, dk_s(10), 0);
@@ -970,11 +1000,11 @@ void build_taskbar(lv_obj_t *scr) {
     lv_obj_remove_style_all(s_bell);
     lv_obj_remove_flag(s_bell, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(s_bell, TB_IC, TB_IC);
-    lv_obj_set_style_radius(s_bell, dk_s(8), 0);
-    lv_obj_set_style_bg_color(s_bell, lv_color_hex(DK_TEXT), 0);
+    lv_obj_set_style_radius(s_bell, dk_s(13), 0);
+    lv_obj_set_style_bg_color(s_bell, lv_color_hex(0xFFFFFFu), 0);
     lv_obj_set_style_bg_opa(s_bell, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(s_bell, DK_HOVER_OPA, LV_STATE_HOVERED);
-    lv_obj_set_style_bg_opa(s_bell, DK_PRESS_OPA, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(s_bell, 40, LV_STATE_HOVERED);
+    lv_obj_set_style_bg_opa(s_bell, 56, LV_STATE_PRESSED);
     lv_obj_add_flag(s_bell, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_bell, tb_bell_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
     {
@@ -988,7 +1018,7 @@ void build_taskbar(lv_obj_t *scr) {
     lv_obj_remove_flag(s_bell_badge, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(s_bell_badge, dk_s(6), dk_s(6));
     lv_obj_set_style_radius(s_bell_badge, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(s_bell_badge, lv_color_hex(DK_ACCENT), 0);
+    lv_obj_set_style_bg_color(s_bell_badge, lv_color_hex(ADL_ACCENT), 0);
     lv_obj_set_style_bg_opa(s_bell_badge, LV_OPA_COVER, 0);
     lv_obj_align(s_bell_badge, LV_ALIGN_TOP_RIGHT, -dk_s(10), dk_s(10));
     tb_refresh_bell_badge();
@@ -998,11 +1028,11 @@ void build_taskbar(lv_obj_t *scr) {
     lv_obj_remove_style_all(s_qs_btn);
     lv_obj_remove_flag(s_qs_btn, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(s_qs_btn, TB_IC, TB_IC);
-    lv_obj_set_style_radius(s_qs_btn, dk_s(8), 0);
-    lv_obj_set_style_bg_color(s_qs_btn, lv_color_hex(DK_TEXT), 0);
+    lv_obj_set_style_radius(s_qs_btn, dk_s(13), 0);
+    lv_obj_set_style_bg_color(s_qs_btn, lv_color_hex(0xFFFFFFu), 0);
     lv_obj_set_style_bg_opa(s_qs_btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(s_qs_btn, DK_HOVER_OPA, LV_STATE_HOVERED);
-    lv_obj_set_style_bg_opa(s_qs_btn, DK_PRESS_OPA, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(s_qs_btn, 40, LV_STATE_HOVERED);
+    lv_obj_set_style_bg_opa(s_qs_btn, 56, LV_STATE_PRESSED);
     lv_obj_add_flag(s_qs_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_qs_btn, tb_qs_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
     {
@@ -1022,11 +1052,11 @@ void build_taskbar(lv_obj_t *scr) {
     lv_obj_remove_style_all(g_tb_clock);
     lv_obj_remove_flag(g_tb_clock, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(g_tb_clock, TB_CLK_W, TB_IC);
-    lv_obj_set_style_radius(g_tb_clock, dk_s(8), 0);
-    lv_obj_set_style_bg_color(g_tb_clock, lv_color_hex(DK_TEXT), 0);
+    lv_obj_set_style_radius(g_tb_clock, dk_s(13), 0);
+    lv_obj_set_style_bg_color(g_tb_clock, lv_color_hex(0xFFFFFFu), 0);
     lv_obj_set_style_bg_opa(g_tb_clock, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(g_tb_clock, DK_HOVER_OPA, LV_STATE_HOVERED);
-    lv_obj_set_style_bg_opa(g_tb_clock, DK_PRESS_OPA, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(g_tb_clock, 40, LV_STATE_HOVERED);
+    lv_obj_set_style_bg_opa(g_tb_clock, 56, LV_STATE_PRESSED);
     lv_obj_add_flag(g_tb_clock, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(g_tb_clock, clock_btn_cb, LV_EVENT_CLICKED, 0);
     group_add(g_tb_clock);   /* Klavye gezinme */
@@ -1055,15 +1085,15 @@ void build_taskbar(lv_obj_t *scr) {
     tb_rebuild_icons();
     tb_ws_refresh();   /* alan sayisi/etkin alan noktalarini ilk haliyle ciz */
 
-    /* ---- 1.2 Bombasi: Ince ustbar (macOS Liquid Glass buzlu cam) ---- */
+    /* ---- 1.2 Bombasi: Ince ustbar (One UI 9 Liquid Frosted Glass) ---- */
     {
         int sw = (g_asi && g_asi->gfx && g_asi->gfx->width) ? g_asi->gfx->width() : 1280;
         int th = tb_topbar_height();
         int light_ui = adl_light() || adl_contrast();
-        uint32_t top_bg = light_ui ? ADL_SURFACE : 0x0D111Au;
-        lv_opa_t top_opa = light_ui ? 225 : 214;
-        uint32_t top_bdr = adl_light() ? ADL_BORDER : 0xFFFFFFu;
-        lv_opa_t top_bdr_opa = light_ui ? (adl_contrast() ? 140 : 100) : 28;
+        uint32_t top_bg = light_ui ? ADL_SURFACE : 0x10141Eu;
+        lv_opa_t top_opa = adl_contrast() ? 255 : (light_ui ? 232 : 210);
+        uint32_t top_bdr = light_ui ? ADL_BORDER : 0xFFFFFFu;
+        lv_opa_t top_bdr_opa = light_ui ? (adl_contrast() ? 160 : 120) : 34;
         uint32_t top_txt = light_ui ? ADL_TEXT : DK_TEXT;
         uint32_t top_hov = light_ui ? ADL_TEXT : 0xFFFFFFu;
 
@@ -1084,7 +1114,7 @@ void build_taskbar(lv_obj_t *scr) {
         lv_obj_t *tlogo = lv_obj_create(s_topbar);
         lv_obj_remove_style_all(tlogo);
         lv_obj_set_size(tlogo, dk_s(30), th - 4);
-        lv_obj_set_style_radius(tlogo, dk_s(7), 0);
+        lv_obj_set_style_radius(tlogo, dk_s(8), 0);
         lv_obj_set_style_bg_color(tlogo, lv_color_hex(top_hov), 0);
         lv_obj_set_style_bg_opa(tlogo, LV_OPA_TRANSP, 0);
         lv_obj_set_style_bg_opa(tlogo, DK_HOVER_OPA, LV_STATE_HOVERED);
@@ -1098,20 +1128,44 @@ void build_taskbar(lv_obj_t *scr) {
             if (lg) lv_obj_center(lg);
         }
 
-        /* Sol: aktif tam ekran / maksimize uygulama basligi */
-        s_top_title = lv_label_create(s_topbar);
+        /* Sol: aktif tam ekran / maksimize uygulama basligi + mavi gizlilik noktasi */
+        lv_obj_t *tbox = lv_obj_create(s_topbar);
+        lv_obj_remove_style_all(tbox);
+        lv_obj_remove_flag(tbox, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(tbox, LV_SIZE_CONTENT, th - 4);
+        lv_obj_set_flex_flow(tbox, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(tbox, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(tbox, dk_s(7), 0);
+        lv_obj_align(tbox, LV_ALIGN_LEFT_MID, dk_s(44), 0);
+
+        s_top_title = lv_label_create(tbox);
         lv_label_set_text(s_top_title, "Arctian OS");
         lv_obj_set_style_text_color(s_top_title, lv_color_hex(top_txt), 0);
         lv_obj_set_style_text_font(s_top_title, s_f_date ? s_f_date : adl_font(), 0);
-        lv_obj_set_width(s_top_title, sw / 3);
+        lv_obj_set_width(s_top_title, LV_SIZE_CONTENT);
+        lv_obj_set_style_max_width(s_top_title, sw / 3, 0);
         lv_label_set_long_mode(s_top_title, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_align(s_top_title, LV_ALIGN_LEFT_MID, dk_s(44), 0);
+
+        {
+            int dot_sz = dk_s(7);
+            if (dot_sz < 7) dot_sz = 7;
+            s_top_dot = lv_obj_create(tbox);
+            lv_obj_remove_style_all(s_top_dot);
+            lv_obj_remove_flag(s_top_dot, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_size(s_top_dot, dot_sz, dot_sz);
+            lv_obj_set_style_radius(s_top_dot, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(s_top_dot, lv_color_hex(0x38BDF8u), 0);
+            lv_obj_set_style_bg_opa(s_top_dot, LV_OPA_COVER, 0);
+            lv_obj_set_style_shadow_width(s_top_dot, dk_s(8), 0);
+            lv_obj_set_style_shadow_color(s_top_dot, lv_color_hex(0x38BDF8u), 0);
+            lv_obj_set_style_shadow_opa(s_top_dot, 200, 0);
+        }
 
         /* Orta: canli saat (tiklaninca takvim) */
         lv_obj_t *tclk = lv_obj_create(s_topbar);
         lv_obj_remove_style_all(tclk);
         lv_obj_set_size(tclk, dk_s(72), th - 4);
-        lv_obj_set_style_radius(tclk, dk_s(7), 0);
+        lv_obj_set_style_radius(tclk, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_color(tclk, lv_color_hex(top_hov), 0);
         lv_obj_set_style_bg_opa(tclk, LV_OPA_TRANSP, 0);
         lv_obj_set_style_bg_opa(tclk, DK_HOVER_OPA, LV_STATE_HOVERED);
@@ -1137,7 +1191,7 @@ void build_taskbar(lv_obj_t *scr) {
             lv_obj_t *rb = lv_obj_create(s_topbar);
             lv_obj_remove_style_all(rb);
             lv_obj_set_size(rb, dk_s(26), th - 4);
-            lv_obj_set_style_radius(rb, dk_s(7), 0);
+            lv_obj_set_style_radius(rb, dk_s(8), 0);
             lv_obj_set_style_bg_color(rb, lv_color_hex(top_hov), 0);
             lv_obj_set_style_bg_opa(rb, LV_OPA_TRANSP, 0);
             lv_obj_set_style_bg_opa(rb, DK_HOVER_OPA, LV_STATE_HOVERED);
@@ -1176,7 +1230,7 @@ void build_taskbar(lv_obj_t *scr) {
                 pad + bw + gap, top_win_max_cb);
             s_top_wclose = top_make_wctrl_btn(
                 s_topbar, bw, bh, SVG_CLOSE, isz,
-                0xC42B1C, LV_OPA_COVER, 0xA32216, LV_OPA_COVER,
+                0xFF5F57u, LV_OPA_COVER, 0xE04840u, LV_OPA_COVER,
                 pad, top_win_close_cb);
         }
         s_top_wctrl_vis = -1;

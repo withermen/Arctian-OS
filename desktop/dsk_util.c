@@ -1,5 +1,6 @@
 #include "dsk.h"
 #include "dpi.h"
+#include "mobile_shell.h"
 
 
 /* ---------------------------------------------------------------- */
@@ -59,9 +60,16 @@ int ic_s(int v) { return (v * s_ic_s + 500) / 1000; }
 int dk_s(int v) {
     int h = (g_asi && g_asi->gfx && g_asi->gfx->height) ? g_asi->gfx->height() : DK_REF_H;
     if (h < 1) h = DK_REF_H;
+#ifdef ARCTIAN_MOBILE_BUILD
+    /* 480x800 gibi kucuk mobil ekranlarda 1.0x altina dusmesin; >= 1.20x olcekle */
+    if (h < 1080) h = 1080;
+#else
+    if (mobile_shell_is_active() && h < 1080) h = 1080;
+#endif
     /* v * h * pct / (DK_REF_H * 100), yuvarlamali; gercek olcu araliginda
      * (v ~60, h <= 4320, pct <= 150) int tasmasi yok. */
-    return (v * h * dpi_get_percent() + DK_REF_H * 50) / (DK_REF_H * 100);
+    if (v >= 0) return (v * h * dpi_get_percent() + DK_REF_H * 50) / (DK_REF_H * 100);
+    return -((-v * h * dpi_get_percent() + DK_REF_H * 50) / (DK_REF_H * 100));
 }
 
 
@@ -75,13 +83,29 @@ void ui_scale_refresh(void) {
     /* Taban 0.7: yazi tipi ui_s ile olceklenmiyor (sabit 15 px). 720p'de
      * saf oran 0.5 kaliyordu; baslat menusu gibi sabit satir yuksekligi
      * kullanan yerlerde etiketler ikonlara ve alt satirlara tasiyordu. */
-    if (s < 700) s = 700;
+#ifdef ARCTIAN_MOBILE_BUILD
+    if (s < 1150) s = 1150;
+#else
+    if (mobile_shell_is_active()) {
+        if (s < 1150) s = 1150;
+    } else if (s < 700) {
+        s = 700;
+    }
+#endif
     if (s > 1700) s = 1700;
     g_ui_s = s;
     /* Masaustu simgeleri: saf orana yakin (720p'de 0.55 taban). */
     int is = (h * 1000) / UI_REF_H;
     is = is * dpi_get_percent() / 100;
-    if (is < 550) is = 550;
+#ifdef ARCTIAN_MOBILE_BUILD
+    if (is < 1150) is = 1150;
+#else
+    if (mobile_shell_is_active()) {
+        if (is < 1150) is = 1150;
+    } else if (is < 550) {
+        is = 550;
+    }
+#endif
     if (is > 1700) is = 1700;
     s_ic_s = is;
     /* Simge boyutlari — buyuk simge modu ayariyla birlikte hesaplanir     */

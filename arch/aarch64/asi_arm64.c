@@ -182,7 +182,9 @@ static void arm64_mem_info(asi_meminfo_t *out) {
     size_t h_tot = 0, h_used = 0, h_free = 0;
     heap_get_stats(&h_tot, &h_used, &h_free);
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    uint64_t ram_total = hi->arm_mem_size ? (uint64_t)hi->arm_mem_size : (768ULL * 1024ULL * 1024ULL);
+    const fdt_info_t *fi = fdt_get_info();
+    uint64_t ram_total = hi->arm_mem_size ? (uint64_t)hi->arm_mem_size :
+                         ((fi && fi->has_mem && fi->mem_size > 0ULL) ? fi->mem_size : (768ULL * 1024ULL * 1024ULL));
     out->total      = ram_total;
     out->heap_total = (uint64_t)h_tot;
     out->heap_used  = (uint64_t)h_used;
@@ -303,71 +305,116 @@ static asi_time_t s_time = {
 };
 
 /* =========================================================================
- * Graphics (VideoCore Mailbox HDMI Linear Framebuffer)
+ * Graphics (VideoCore HDMI or Mobile simple-framebuffer Linear Framebuffer)
  * ========================================================================= */
 
 static uint32_t *s_backbuf       = NULL;
 static int       s_use_backbuf   = 0;
 
-static int arm64_gfx_width(void) {
+static int active_fb_params(uint32_t *w, uint32_t *h, uint32_t *pitch, uint64_t *fb_phys) {
+    const mobile_fb_info_t *mf = mobile_fb_info();
+    if (mf && mf->ready && mf->fb_phys != 0ULL) {
+        if (w)       *w       = mf->width;
+        if (h)       *h       = mf->height;
+        if (pitch)   *pitch   = mf->stride;
+        if (fb_phys) *fb_phys = mf->fb_phys;
+        return 1;
+    }
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    return (hi->ready && hi->width) ? (int)hi->width : 1280;
+    if (hi && hi->ready && hi->fb_phys != 0ULL) {
+        if (w)       *w       = hi->width;
+        if (h)       *h       = hi->height;
+        if (pitch)   *pitch   = hi->pitch;
+        if (fb_phys) *fb_phys = hi->fb_phys;
+        return 1;
+    }
+    return 0;
+}
+
+static int arm64_gfx_width(void) {
+    uint32_t w = 0U;
+    if (active_fb_params(&w, NULL, NULL, NULL) && w > 0U) {
+        return (int)w;
+    }
+    return 1280;
 }
 
 static int arm64_gfx_height(void) {
-    const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    return (hi->ready && hi->height) ? (int)hi->height : 720;
+    uint32_t h = 0U;
+    if (active_fb_params(NULL, &h, NULL, NULL) && h > 0U) {
+        return (int)h;
+    }
+    return 720;
 }
 
 static uint32_t *arm64_gfx_framebuffer(void) {
-    const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    if (!hi->ready || !hi->fb_phys) return NULL;
-    if (hi->pitch == hi->width * 4U) {
+    uint32_t w = 0U, h = 0U, pitch = 0U;
+    uint64_t fb_phys = 0ULL;
+    if (!active_fb_params(&w, &h, &pitch, &fb_phys)) {
+        return NULL;
+    }
+    if (pitch == w * 4U) {
         s_use_backbuf = 0;
-        return (uint32_t *)(uintptr_t)hi->fb_phys;
+        return (uint32_t *)(uintptr_t)fb_phys;
     }
     if (!s_backbuf) {
-        s_backbuf = (uint32_t *)kmalloc((size_t)hi->width * (size_t)hi->height * 4ULL);
+        s_backbuf = (uint32_t *)kmalloc((size_t)w * (size_t)h * 4ULL);
     }
     if (s_backbuf) {
         s_use_backbuf = 1;
         return s_backbuf;
     }
     s_use_backbuf = 0;
-    return (uint32_t *)(uintptr_t)hi->fb_phys;
+    return (uint32_t *)(uintptr_t)fb_phys;
 }
 
 static uint32_t arm64_gfx_rgb(uint8_t r, uint8_t g, uint8_t b) {
+    const mobile_fb_info_t *mf = mobile_fb_info();
+    if (mf && mf->ready && mf->is_bgrx) {
+        return ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
+    }
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
 static void arm64_gfx_present_rect(int x, int y, int w, int h) {
-    const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    if (!hi->ready || !hi->fb_phys || w <= 0 || h <= 0) return;
+    uint32_t fw = 0U, fh = 0U, pitch = 0U;
+    uint64_t fb_phys = 0ULL;
+    if (!active_fb_params(&fw, &fh, &pitch, &fb_phys) || w <= 0 || h <= 0) {
+        return;
+    }
 
-    int sw = (int)hi->width;
-    int sh = (int)hi->height;
+    int sw = (int)fw;
+    int sh = (int)fh;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > sw) w = sw - x;
     if (y + h > sh) h = sh - y;
     if (w <= 0 || h <= 0) return;
 
-    uint8_t *fb_bytes = (uint8_t *)(uintptr_t)hi->fb_phys;
+    uint8_t *fb_bytes = (uint8_t *)(uintptr_t)fb_phys;
     size_t row_bytes = (size_t)w * 4ULL;
+    const mobile_fb_info_t *mf = mobile_fb_info();
+    int use_mfb = (mf && mf->ready && mf->fb_phys != 0ULL);
 
     if (s_use_backbuf && s_backbuf) {
         for (int row = 0; row < h; row++) {
-            uint8_t *dst = fb_bytes + (size_t)(y + row) * (size_t)hi->pitch + (size_t)x * 4ULL;
+            uint8_t *dst = fb_bytes + (size_t)(y + row) * (size_t)pitch + (size_t)x * 4ULL;
             const uint32_t *src = s_backbuf + (size_t)(y + row) * (size_t)sw + (size_t)x;
             kmemcpy(dst, src, row_bytes);
-            dcache_clean(dst, row_bytes);
+            if (!use_mfb) {
+                dcache_clean(dst, row_bytes);
+            }
         }
-    } else if (x == 0 && w == sw && hi->pitch == hi->width * 4U) {
-        dcache_clean(fb_bytes + (size_t)y * (size_t)hi->pitch, (size_t)h * (size_t)hi->pitch);
+        if (use_mfb) {
+            mobile_fb_present_rect(x, y, w, h);
+        }
+    } else if (use_mfb) {
+        mobile_fb_present_rect(x, y, w, h);
+    } else if (x == 0 && w == sw && pitch == fw * 4U) {
+        dcache_clean(fb_bytes + (size_t)y * (size_t)pitch, (size_t)h * (size_t)pitch);
     } else {
         for (int row = 0; row < h; row++) {
-            uint8_t *line = fb_bytes + (size_t)(y + row) * (size_t)hi->pitch + (size_t)x * 4ULL;
+            uint8_t *line = fb_bytes + (size_t)(y + row) * (size_t)pitch + (size_t)x * 4ULL;
             dcache_clean(line, row_bytes);
         }
     }
@@ -440,6 +487,14 @@ static void poll_uart_keys(void) {
 void arm64_input_poll(void) {
     poll_uart_keys();
     xhci_rpi4_poll();
+    if (!arm64_gfx_is_pumping()) {
+        mobile_touch_event_t tev;
+        while (mobile_touch_poll(&tev)) {
+            if (tev.finger_id == 0U) {
+                arm64_input_inject_mouse((int)tev.x, (int)tev.y, tev.pressed ? 1 : 0, 0);
+            }
+        }
+    }
 }
 
 void arm64_input_set_mods(int ctrl, int shift, int alt, int win) {
@@ -1680,13 +1735,14 @@ static asi_wlf_t s_wlf = {
     .app_exited     = wlf_app_ex,
 };
 
-static char     s_clip_buf[4096];
-static uint32_t s_clip_len = 0;
-static uint32_t s_clip_seq = 0;
 static int      s_last_pid = 0;
 static int      s_last_exit = 0;
 
+asi_gfx_t *arm64_get_gfx_api(void) { return &s_gfx; }
+asi_input_t *arm64_get_input_api(void) { return &s_input; }
+
 static int  px_spawn_path(const char *p, char *const argv[], int argc) {
+    if (arm64_el0_is_active()) return -EL0_EBUSY;
     int rc = arm64_wlf_run_path_argv(p, (const char **)argv, argc);
     if (rc < 0) return rc;
     s_last_pid = (s_last_pid <= 0) ? 1 : (s_last_pid + 1);
@@ -1694,6 +1750,7 @@ static int  px_spawn_path(const char *p, char *const argv[], int argc) {
     return (rc == 0) ? s_last_pid : -rc;
 }
 static int  px_spawn_mem(const char *n, const uint8_t *e, uint64_t s, char *const argv[], int argc) {
+    if (arm64_el0_is_active()) return -EL0_EBUSY;
     if (!e || s < 4ULL) return -EL0_EINVAL;
     int rc;
     uint32_t magic = (uint32_t)e[0] | ((uint32_t)e[1] << 8) |
@@ -1719,45 +1776,19 @@ static int  px_wait(int pid, int *ex) {
     s_last_pid = 0;
     return ret;
 }
-static void px_reg_dsk(void *(*o)(int, const char *, uint32_t, uint32_t),
-                       void (*b)(void *, int, int32_t, int32_t, int32_t, int32_t),
-                       void (*c)(void *)) { (void)o; (void)b; (void)c; }
-static int  px_copy_rect(int wid, uint32_t *dst, uint32_t st, int32_t x, int32_t y, int32_t w, int32_t h) {
-    (void)wid; (void)dst; (void)st; (void)x; (void)y; (void)w; (void)h; return -1;
-}
-static void px_push_ev(int wid, const arctian_gfx_event_t *ev) { (void)wid; (void)ev; }
-static int  px_resize(int wid, uint32_t w, uint32_t h) { (void)wid; (void)w; (void)h; return -1; }
-static uint32_t px_clip_seq(void) { return s_clip_seq; }
-static int px_clip_get(char *out, uint32_t cap) {
-    if (!out || cap == 0) return 0;
-    uint32_t n = (s_clip_len < cap - 1U) ? s_clip_len : (cap - 1U);
-    if (n > 0) kmemcpy(out, s_clip_buf, n);
-    out[n] = '\0';
-    return (int)n;
-}
-static void px_clip_set(const char *str, uint32_t len, uint32_t *seq_out) {
-    uint32_t n = (len < sizeof(s_clip_buf) - 1U) ? len : (uint32_t)(sizeof(s_clip_buf) - 1U);
-    if (str && n > 0) kmemcpy(s_clip_buf, str, n);
-    s_clip_buf[n] = '\0';
-    s_clip_len = n;
-    s_clip_seq++;
-    if (seq_out) *seq_out = s_clip_seq;
-}
-static void px_reg_flags(void (*fn)(void *, uint32_t)) { (void)fn; }
-
 static asi_posix_t s_posix = {
     .spawn_elf_path         = px_spawn_path,
     .spawn_elf_mem          = px_spawn_mem,
     .wait_pid               = px_wait,
-    .gfx_register_desktop   = px_reg_dsk,
-    .gfx_copy_rect          = px_copy_rect,
-    .gfx_push_event         = px_push_ev,
-    .gfx_drain              = stub_noop,
-    .gfx_resize             = px_resize,
-    .clip_seq               = px_clip_seq,
-    .clip_get               = px_clip_get,
-    .clip_set               = px_clip_set,
-    .gfx_register_set_flags = px_reg_flags,
+    .gfx_register_desktop   = arm64_gfx_register_desktop,
+    .gfx_copy_rect          = arm64_gfx_copy_rect,
+    .gfx_push_event         = arm64_gfx_push_event,
+    .gfx_drain              = arm64_gfx_drain,
+    .gfx_resize             = arm64_gfx_resize_win,
+    .clip_seq               = arm64_gfx_clip_seq,
+    .clip_get               = arm64_gfx_clip_get,
+    .clip_set               = arm64_gfx_clip_set,
+    .gfx_register_set_flags = arm64_gfx_register_set_flags,
 };
 
 /* =========================================================================
@@ -1798,6 +1829,8 @@ void *asi_arm64_init(void) {
     s_asi_inited = 1;
 
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
+    const mobile_fb_info_t *mf = mobile_fb_info();
+    const fdt_info_t *fi = fdt_get_info();
     uintptr_t h_start = (uintptr_t)__heap_start;
     uintptr_t h_end   = (uintptr_t)__heap_end;
 
@@ -1805,12 +1838,19 @@ void *asi_arm64_init(void) {
     if (hi->arm_mem_size > 0U) {
         uintptr_t mem_top = (uintptr_t)hi->arm_mem_base + (uintptr_t)hi->arm_mem_size;
         if (mem_top < h_end) h_end = mem_top;
+    } else if (fi && fi->has_mem && fi->mem_size > 0ULL && fi->mem_base <= h_start) {
+        uintptr_t mem_top = (uintptr_t)(fi->mem_base + fi->mem_size);
+        if (mem_top > h_start && mem_top < h_end) h_end = mem_top;
     }
     if (hi->fb_phys > h_start && (uintptr_t)hi->fb_phys < h_end) {
         h_end = (uintptr_t)hi->fb_phys;
     }
+    if (mf && mf->ready && mf->fb_phys > h_start && (uintptr_t)mf->fb_phys < h_end) {
+        h_end = (uintptr_t)mf->fb_phys;
+    }
 
     heap_init(h_start, h_end);
+    arm64_gfx_bridge_init();
     vfs_init();
     arm64_vfs_ensure_dir("/tmp");
 

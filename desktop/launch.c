@@ -1,5 +1,6 @@
 #include "dsk.h"
 #include "dpi.h"
+#include "mobile_shell.h"
 
 /* ---- Terminal koprusu (0.7) ----------------------------------------
  * Terminal bir uygulamadir; kabuk ve rol=cli/runtime .wlf uygulamalari
@@ -333,6 +334,7 @@ void run_app_done(lv_timer_t *t) {
     if (g_asi && g_asi->system && g_asi->system->recover_end) g_asi->system->recover_end();
     if (c->overlay) lv_obj_delete(c->overlay);
     dsk_loading_hide();
+    if (mobile_shell_is_active()) mobile_shell_adapt_now();
     lv_free(c);
     lv_timer_delete(t);
     g_launch_win = 0;
@@ -362,6 +364,9 @@ static int focus_win_by_prefix(const char *prefix) {
         }
         if (!match) continue;
         if (r->ws != g_ws) workspace_switch(r->ws - g_ws);
+        lv_anim_delete(r->win, NULL);
+        lv_obj_set_style_opa(r->win, LV_OPA_COVER, 0);
+        lv_obj_set_y(r->win, 0);
         if (lv_obj_has_flag(r->win, LV_OBJ_FLAG_HIDDEN))
             lv_obj_remove_flag(r->win, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(r->win);
@@ -513,6 +518,8 @@ void open_registry_app(int idx) {
             };
             for (int i = 0; i < 8; i++) {
                 if (!title_eq(a0->name, k_r3_apps[i].name)) continue;
+                /* Mobil modda yerlesik tek sutunlu One UI 9 Dosyalarim acilsin. */
+                if (mobile_shell_is_active() && title_eq(a0->name, "filemanager")) break;
                 if (!afs_elf_exists(k_r3_apps[i].wlf)) break;
                 if (focus_win_by_prefix(k_r3_apps[i].title_prefix)) return;
 

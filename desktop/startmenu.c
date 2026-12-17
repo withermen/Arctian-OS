@@ -47,18 +47,18 @@ static uint32_t sm_col(uint32_t dark_hex, uint32_t theme_val) {
     return (adl_light() || adl_contrast()) ? theme_val : dark_hex;
 }
 
-#define SM_BG         sm_col(0x111520u, ADL_SURFACE)
+#define SM_BG         sm_col(0x121621u, ADL_SURFACE)
 #define SM_BORDER     sm_col(0xFFFFFFu, ADL_BORDER)
 #define SM_DIV        sm_col(0xFFFFFFu, ADL_BORDER)
-#define SM_SEARCH_BG  sm_col(0x1B2233u, ADL_SURFACE_2)
-#define SM_SEARCH_HOV sm_col(0x252F46u, ADL_BORDER)
-#define SM_CARD       sm_col(0x1B2233u, ADL_SURFACE_2)
-#define SM_CARD_HOV   sm_col(0x252F46u, ADL_BORDER)
-#define SM_CARD_PRS   sm_col(0x2D3852u, ADL_BORDER)
-#define SM_FOOTER_BG  sm_col(0x0D111Au, ADL_BG)
+#define SM_SEARCH_BG  sm_col(0x0A0E18u, ADL_SURFACE_2)
+#define SM_SEARCH_HOV sm_col(0x141C2Eu, ADL_BORDER)
+#define SM_CARD       sm_col(0xFFFFFFu, ADL_SURFACE_2)
+#define SM_CARD_HOV   sm_col(0xFFFFFFu, ADL_BORDER)
+#define SM_CARD_PRS   sm_col(0xFFFFFFu, ADL_BORDER)
+#define SM_FOOTER_BG  sm_col(0x0A0E18u, ADL_BG)
 #define SM_FOOTER_TOP sm_col(0xFFFFFFu, ADL_BORDER)
-#define SM_TEXT       sm_col(0xEEF0F6u, ADL_TEXT)
-#define SM_MUTED      sm_col(0x8D99AEu, ADL_TEXT_DIM)
+#define SM_TEXT       sm_col(0xF8FAFCu, ADL_TEXT)
+#define SM_MUTED      sm_col(0x9BA6B8u, ADL_TEXT_DIM)
 
 static const char SVG_SM_LOCK_DARK[] =
     "<svg viewBox=\"0 0 24 24\">"
@@ -149,19 +149,22 @@ static void sm_calc_pos(int sw, int sh, int mw, int mh, int from_top,
 static void sm_style_pill_btn(lv_obj_t *b, uint32_t bg, uint32_t hov,
                               uint32_t border, int radius) {
     int light_ui = adl_light() || adl_contrast();
+    int solid = light_ui || (bg == ADL_ACCENT);
     lv_obj_remove_style_all(b);
     lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(b, radius, 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
-    lv_obj_set_style_bg_opa(b, (light_ui || bg == ADL_ACCENT) ? LV_OPA_COVER : 210, 0);
+    lv_obj_set_style_bg_opa(b, solid ? LV_OPA_COVER : 22, 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(hov), LV_STATE_HOVERED);
+    lv_obj_set_style_bg_opa(b, solid ? LV_OPA_COVER : ((hov == bg) ? 40 : 210), LV_STATE_HOVERED);
     lv_obj_set_style_bg_color(b, lv_color_hex(SM_CARD_PRS), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(b, light_ui ? LV_OPA_COVER : 56, LV_STATE_PRESSED);
     lv_obj_set_style_border_width(b, 1, 0);
     lv_obj_set_style_border_color(b, lv_color_hex(border), 0);
-    lv_obj_set_style_border_opa(b, (light_ui || border == ADL_ACCENT) ? LV_OPA_60 : 18, 0);
-    lv_obj_set_style_border_color(b, lv_color_hex(ADL_ACCENT), LV_STATE_HOVERED);
-    lv_obj_set_style_border_opa(b, LV_OPA_70, LV_STATE_HOVERED);
+    lv_obj_set_style_border_opa(b, (light_ui || border == ADL_ACCENT) ? LV_OPA_60 : 30, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(light_ui ? ADL_ACCENT : 0xFFFFFFu), LV_STATE_HOVERED);
+    lv_obj_set_style_border_opa(b, light_ui ? LV_OPA_70 : 62, LV_STATE_HOVERED);
     lv_obj_set_style_border_color(b, lv_color_hex(ADL_ACCENT), LV_STATE_PRESSED);
     lv_obj_set_style_border_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
 }
@@ -355,16 +358,18 @@ static lv_obj_t *sm_result_row(lv_obj_t *parent, int idx, const arctian_app_t *a
     lv_obj_remove_style_all(r);
     lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(r, LV_PCT(100), rh);
-    lv_obj_set_style_radius(r, dk_s(13), 0);
+    lv_obj_set_style_radius(r, dk_s(18), 0);
     lv_obj_set_style_bg_color(r, lv_color_hex(SM_CARD), 0);
-    lv_obj_set_style_bg_opa(r, light_ui ? LV_OPA_COVER : 210, 0);
+    lv_obj_set_style_bg_opa(r, light_ui ? LV_OPA_COVER : 22, 0);
     lv_obj_set_style_border_width(r, 1, 0);
     lv_obj_set_style_border_color(r, lv_color_hex(SM_BORDER), 0);
-    lv_obj_set_style_border_opa(r, light_ui ? LV_OPA_50 : 18, 0);
+    lv_obj_set_style_border_opa(r, light_ui ? LV_OPA_50 : 26, 0);
     lv_obj_set_style_bg_color(r, lv_color_hex(SM_CARD_HOV), LV_STATE_HOVERED);
-    lv_obj_set_style_border_color(r, lv_color_hex(ADL_ACCENT), LV_STATE_HOVERED);
-    lv_obj_set_style_border_opa(r, LV_OPA_70, LV_STATE_HOVERED);
+    lv_obj_set_style_bg_opa(r, light_ui ? LV_OPA_COVER : 40, LV_STATE_HOVERED);
+    lv_obj_set_style_border_color(r, lv_color_hex(light_ui ? ADL_ACCENT : 0xFFFFFFu), LV_STATE_HOVERED);
+    lv_obj_set_style_border_opa(r, light_ui ? LV_OPA_70 : 62, LV_STATE_HOVERED);
     lv_obj_set_style_bg_color(r, lv_color_hex(SM_CARD_PRS), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(r, light_ui ? LV_OPA_COVER : 56, LV_STATE_PRESSED);
     lv_obj_set_style_border_color(r, lv_color_hex(ADL_ACCENT), LV_STATE_PRESSED);
     lv_obj_set_style_border_opa(r, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
@@ -433,17 +438,22 @@ static const char *sm_cat_key(int i) {
 }
 
 static void sm_all_style_tabs(void) {
+    int light_ui = adl_light() || adl_contrast();
     for (int i = 0; i < 6; i++) {
         if (!s_sm_tabs[i]) continue;
         int act = (i == s_sm_cat);
         lv_obj_set_style_bg_color(s_sm_tabs[i],
             lv_color_hex(act ? ADL_ACCENT : SM_CARD), 0);
+        lv_obj_set_style_bg_opa(s_sm_tabs[i],
+            (act || light_ui) ? LV_OPA_COVER : 22, 0);
         lv_obj_set_style_bg_color(s_sm_tabs[i],
             lv_color_hex(act ? ADL_ACCENT : SM_CARD_HOV), LV_STATE_HOVERED);
+        lv_obj_set_style_bg_opa(s_sm_tabs[i],
+            (act || light_ui) ? LV_OPA_COVER : 40, LV_STATE_HOVERED);
         lv_obj_set_style_border_color(s_sm_tabs[i],
             lv_color_hex(act ? ADL_ACCENT : SM_BORDER), 0);
         lv_obj_set_style_border_opa(s_sm_tabs[i],
-            act ? LV_OPA_COVER : ((adl_light() || adl_contrast()) ? LV_OPA_60 : 18), 0);
+            act ? LV_OPA_COVER : (light_ui ? LV_OPA_60 : 30), 0);
         if (s_sm_tab_lbls[i]) {
             lv_obj_set_style_text_color(s_sm_tab_lbls[i],
                 lv_color_hex(act ? 0xFFFFFFu : SM_MUTED), 0);
@@ -557,14 +567,16 @@ lv_obj_t *sm_card(lv_obj_t *parent, int x, int y, int w, int h, int radius) {
     lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_radius(c, radius, 0);
     lv_obj_set_style_bg_color(c, lv_color_hex(SM_CARD), 0);
-    lv_obj_set_style_bg_opa(c, light_ui ? LV_OPA_COVER : 210, 0);
+    lv_obj_set_style_bg_opa(c, light_ui ? LV_OPA_COVER : 22, 0);
     lv_obj_set_style_border_width(c, 1, 0);
     lv_obj_set_style_border_color(c, lv_color_hex(SM_BORDER), 0);
-    lv_obj_set_style_border_opa(c, light_ui ? LV_OPA_40 : 18, 0);
+    lv_obj_set_style_border_opa(c, light_ui ? LV_OPA_40 : 26, 0);
     lv_obj_set_style_bg_color(c, lv_color_hex(SM_CARD_HOV), LV_STATE_HOVERED);
-    lv_obj_set_style_border_color(c, lv_color_hex(ADL_ACCENT), LV_STATE_HOVERED);
-    lv_obj_set_style_border_opa(c, LV_OPA_70, LV_STATE_HOVERED);
+    lv_obj_set_style_bg_opa(c, light_ui ? LV_OPA_COVER : 40, LV_STATE_HOVERED);
+    lv_obj_set_style_border_color(c, lv_color_hex(light_ui ? ADL_ACCENT : 0xFFFFFFu), LV_STATE_HOVERED);
+    lv_obj_set_style_border_opa(c, light_ui ? LV_OPA_70 : 62, LV_STATE_HOVERED);
     lv_obj_set_style_bg_color(c, lv_color_hex(SM_CARD_PRS), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(c, light_ui ? LV_OPA_COVER : 56, LV_STATE_PRESSED);
     lv_obj_set_style_border_color(c, lv_color_hex(ADL_ACCENT), LV_STATE_PRESSED);
     lv_obj_set_style_border_opa(c, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_size(c, w, h);
@@ -576,7 +588,7 @@ lv_obj_t *sm_card(lv_obj_t *parent, int x, int y, int w, int h, int radius) {
 void sm_pinned(lv_obj_t *parent, int x, int y, int w, int h,
                const arctian_app_t *app, const char *svg,
                const char *text, lv_event_cb_t cb, const void *ud) {
-    lv_obj_t *t = sm_card(parent, x, y, w, h, dk_s(13));
+    lv_obj_t *t = sm_card(parent, x, y, w, h, dk_s(20));
 
     int icon_sz = dk_s(32);
     if (icon_sz < 24) icon_sz = 24;
@@ -630,7 +642,7 @@ void sm_rec(lv_obj_t *parent, int x, int y, int w,
     int text_w = w - text_x - dk_s(10);
     if (text_w < 40) text_w = w - 40;
 
-    lv_obj_t *r = sm_card(parent, x, y, w, rh, dk_s(13));
+    lv_obj_t *r = sm_card(parent, x, y, w, rh, dk_s(18));
     int isz = dk_s(22);
     if (isz < 18) isz = 18;
     lv_obj_t *ic = make_icon(r, svg, isz);
@@ -667,7 +679,7 @@ static void sm_search_focus_cb(lv_event_t *e) {
     int light_ui = adl_light() || adl_contrast();
     lv_obj_set_style_border_color(pill,
         lv_color_hex(foc ? ADL_ACCENT : SM_BORDER), 0);
-    lv_obj_set_style_border_opa(pill, foc ? LV_OPA_COVER : (light_ui ? LV_OPA_80 : 18), 0);
+    lv_obj_set_style_border_opa(pill, foc ? LV_OPA_COVER : (light_ui ? LV_OPA_80 : 41), 0);
 }
 
 void sm_search_bar(lv_obj_t *parent, int mw) {
@@ -680,12 +692,13 @@ void sm_search_bar(lv_obj_t *parent, int mw) {
     lv_obj_t *search = lv_obj_create(parent);
     lv_obj_remove_style_all(search);
     lv_obj_set_style_bg_color(search, lv_color_hex(SM_SEARCH_BG), 0);
-    lv_obj_set_style_bg_opa(search, light_ui ? LV_OPA_COVER : 210, 0);
+    lv_obj_set_style_bg_opa(search, light_ui ? LV_OPA_COVER : 148, 0);
     lv_obj_set_style_bg_color(search, lv_color_hex(SM_SEARCH_HOV), LV_STATE_HOVERED);
-    lv_obj_set_style_radius(search, dk_s(13), 0);
+    lv_obj_set_style_bg_opa(search, light_ui ? LV_OPA_COVER : 185, LV_STATE_HOVERED);
+    lv_obj_set_style_radius(search, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(search, 1, 0);
     lv_obj_set_style_border_color(search, lv_color_hex(SM_BORDER), 0);
-    lv_obj_set_style_border_opa(search, light_ui ? LV_OPA_80 : 18, 0);
+    lv_obj_set_style_border_opa(search, light_ui ? LV_OPA_80 : 41, 0);
     lv_obj_set_size(search, mw - 2 * pad_x, sh);
     lv_obj_set_pos(search, pad_x, dk_s(16));
     lv_obj_remove_flag(search, LV_OBJ_FLAG_SCROLLABLE);
@@ -855,15 +868,15 @@ void build_start_menu(lv_obj_t *scr) {
 
     int light_ui_shell = adl_light() || adl_contrast();
     g_start_menu = lv_obj_create(scr);
-    base_obj(g_start_menu, SM_BG, dk_s(20), SM_BORDER);
-    lv_obj_set_style_bg_opa(g_start_menu, light_ui_shell ? 236 : 228, 0);
+    base_obj(g_start_menu, SM_BG, dk_s(28), SM_BORDER);
+    lv_obj_set_style_bg_opa(g_start_menu, adl_contrast() ? 255 : (light_ui_shell ? 236 : 212), 0);
     lv_obj_set_style_border_width(g_start_menu, 1, 0);
-    lv_obj_set_style_border_opa(g_start_menu, light_ui_shell ? 160 : 34, 0);
+    lv_obj_set_style_border_opa(g_start_menu, light_ui_shell ? 160 : 41, 0);
     lv_obj_set_style_clip_corner(g_start_menu, true, 0);
-    lv_obj_set_style_shadow_width(g_start_menu, dk_s(22), 0);
+    lv_obj_set_style_shadow_width(g_start_menu, dk_s(28), 0);
     lv_obj_set_style_shadow_color(g_start_menu, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_shadow_opa(g_start_menu, 68, 0);
-    lv_obj_set_style_shadow_ofs_y(g_start_menu, dk_s(6), 0);
+    lv_obj_set_style_shadow_opa(g_start_menu, 112, 0);
+    lv_obj_set_style_shadow_ofs_y(g_start_menu, dk_s(8), 0);
     lv_obj_set_size(g_start_menu, mw, mh);
     s_sm_from_top = -1;
     {
@@ -906,7 +919,7 @@ void build_start_menu(lv_obj_t *scr) {
     int pill_h = slh + dk_s(8);
     if (pill_h < dk_s(26)) pill_h = dk_s(26);
     lv_obj_t *backb = lv_obj_create(s_sm_all);
-    sm_style_pill_btn(backb, SM_CARD, SM_CARD_HOV, SM_BORDER, dk_s(8));
+    sm_style_pill_btn(backb, SM_CARD, SM_CARD_HOV, SM_BORDER, LV_RADIUS_CIRCLE);
     lv_obj_set_size(backb, LV_SIZE_CONTENT, pill_h);
     lv_obj_set_style_pad_left(backb, dk_s(12), 0);
     lv_obj_set_style_pad_right(backb, dk_s(12), 0);
@@ -925,7 +938,7 @@ void build_start_menu(lv_obj_t *scr) {
         lv_obj_t *b = lv_obj_create(s_sm_all);
         sm_style_pill_btn(b, i == 0 ? ADL_ACCENT : SM_CARD,
                           i == 0 ? ADL_ACCENT : SM_CARD_HOV,
-                          i == 0 ? ADL_ACCENT : SM_BORDER, dk_s(8));
+                          i == 0 ? ADL_ACCENT : SM_BORDER, LV_RADIUS_CIRCLE);
         lv_obj_set_size(b, tabw, tab_h);
         lv_obj_set_pos(b, pad_x + i * (tabw + tab_gap), tab_y);
         lv_obj_t *l = label(b, tabn[i], i == 0 ? 0xFFFFFFu : SM_MUTED);
@@ -952,7 +965,7 @@ void build_start_menu(lv_obj_t *scr) {
     sm_header(s_sm_browse, pad_x, dk_s(2), "Sabitlenmiş");
 
     lv_obj_t *allb = lv_obj_create(s_sm_browse);
-    sm_style_pill_btn(allb, SM_CARD, SM_CARD_HOV, SM_BORDER, dk_s(10));
+    sm_style_pill_btn(allb, SM_CARD, SM_CARD_HOV, SM_BORDER, LV_RADIUS_CIRCLE);
     lv_obj_set_size(allb, LV_SIZE_CONTENT, pill_h);
     lv_obj_set_style_pad_left(allb, dk_s(12), 0);
     lv_obj_set_style_pad_right(allb, dk_s(12), 0);
@@ -1046,11 +1059,11 @@ void build_start_menu(lv_obj_t *scr) {
     lv_obj_remove_style_all(footer);
     lv_obj_remove_flag(footer, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(footer, lv_color_hex(SM_FOOTER_BG), 0);
-    lv_obj_set_style_bg_opa(footer, light_ui_shell ? 225 : 210, 0);
+    lv_obj_set_style_bg_opa(footer, light_ui_shell ? 225 : 128, 0);
     lv_obj_set_style_border_side(footer, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(footer, 1, 0);
     lv_obj_set_style_border_color(footer, lv_color_hex(SM_FOOTER_TOP), 0);
-    lv_obj_set_style_border_opa(footer, light_ui_shell ? 120 : 24, 0);
+    lv_obj_set_style_border_opa(footer, light_ui_shell ? 120 : 31, 0);
     lv_obj_set_size(footer, mw, footer_h);
     lv_obj_set_pos(footer, 0, mh - footer_h);
 
@@ -1090,7 +1103,7 @@ void build_start_menu(lv_obj_t *scr) {
     int bsz = dk_s(36);
     if (bsz < 28) bsz = 28;
     int bgap = dk_s(8);
-    int br = dk_s(10);
+    int br = LV_RADIUS_CIRCLE;
     int isz_f = dk_s(18);
     if (isz_f < 14) isz_f = 14;
 

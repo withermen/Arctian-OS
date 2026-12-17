@@ -22,8 +22,11 @@ static int s_contrast = 0;       /* 1 = yuksek kontrast teması */
 static int s_light = 0;          /* 1 = acik tema */
 static int s_ring_on = 0;        /* 0.9: varsayilan KAPALI (tiklayinca secim kutusu cikmasin) */
 
-/* Odak halkasi stili + uzerine eklenen tema */
+/* Odak halkasi + One UI 9 varsayilan yuvarlatilmis widget stilleri */
 static lv_style_t s_ring_style;
+static lv_style_t s_card_style;
+static lv_style_t s_btn_style;
+static lv_style_t s_input_style;
 static int        s_ring_ready = 0;
 static lv_theme_t *s_base_theme = 0;
 
@@ -35,33 +38,33 @@ void adl_set_accent(uint32_t accent, uint32_t accent2) {
     s_accent2 = accent2;
 }
 
-/* ---- Renk token'lari (kontrast / acik tema moduna gore) ----
- * Koyu degerler arayuz spesifikasyonunun paletidir: govde #0b0c0f,
- * pencere #14161b, panel #181b22, kenarlik #2c313b, metin #e8eaee,
- * ikincil metin #8b919c. */
+/* ---- Renk token'lari (One UI 9 Liquid Frosted Glass / acik / kontrast) ----
+ * Koyu palet: govde #0B0F19, cam yuzey #121621, ikincil karo #1C2232,
+ * cam kenarlik #383F4E (rgba(255,255,255,0.16) esdegeri), metin #F8FAFC,
+ * ikincil metin #9BA6B8. */
 uint32_t adl_bg(void) {
     if (s_contrast) return 0x000000;
-    return s_light ? 0xEEF1F6 : 0x0B0C0F;
+    return s_light ? 0xEEF2F8 : 0x0B0F19;
 }
 uint32_t adl_surface(void) {
     if (s_contrast) return 0x0B0B0D;
-    return s_light ? 0xFFFFFF : 0x14161B;
+    return s_light ? 0xFFFFFF : 0x121621;
 }
 uint32_t adl_surface_2(void) {
     if (s_contrast) return 0x17171A;
-    return s_light ? 0xF3F5F9 : 0x181B22;
+    return s_light ? 0xF3F6FA : 0x1C2232;
 }
 uint32_t adl_border(void) {
     if (s_contrast) return 0xA8A8AE;
-    return s_light ? 0xD3D8E0 : 0x2C313B;
+    return s_light ? 0xD0D8E4 : 0x383F4E;
 }
 uint32_t adl_text(void) {
     if (s_contrast) return 0xFFFFFF;
-    return s_light ? 0x15181D : 0xE8EAEE;
+    return s_light ? 0x0F172A : 0xF8FAFC;
 }
 uint32_t adl_text_dim(void) {
     if (s_contrast) return 0xDCDCE2;
-    return s_light ? 0x5C6470 : 0x8B919C;
+    return s_light ? 0x526074 : 0x9BA6B8;
 }
 uint32_t adl_danger(void)    { return s_contrast ? 0xFF8A82 : 0xFF5F57; }
 uint32_t adl_warn(void)      { return s_contrast ? 0xFFD65E : 0xFEBC2E; }
@@ -75,18 +78,44 @@ int  adl_contrast(void)       { return s_contrast; }
 void adl_set_focus_ring(int on) { s_ring_on = on ? 1 : 0; }
 int  adl_focus_ring(void)      { return s_ring_on; }
 
-/* remove_style_all ile silinen odak halkasi stilini geri ekle.
- * Stil nesnesi statik ve tekil; tema yeniden kurulsa da ayni kalir. */
-void adl_focus_ring_attach(lv_obj_t *obj) {
-    if (!obj || !s_ring_on) return;
+static int        s_styles_ready = 0;
+
+static void adl_styles_ensure(void) {
     if (!s_ring_ready) {
         lv_style_init(&s_ring_style);
         lv_style_set_outline_width(&s_ring_style, 3);
         lv_style_set_outline_pad(&s_ring_style, 2);
-        lv_style_set_radius(&s_ring_style, 8);
-        lv_style_set_outline_color(&s_ring_style, lv_color_hex(s_accent));
+        lv_style_set_radius(&s_ring_style, 14);
         s_ring_ready = 1;
     }
+    lv_style_set_outline_color(&s_ring_style, lv_color_hex(s_accent));
+
+    if (!s_styles_ready) {
+        lv_style_init(&s_card_style);
+        lv_style_set_radius(&s_card_style, 18);
+        lv_style_set_border_width(&s_card_style, 1);
+
+        lv_style_init(&s_btn_style);
+        lv_style_set_radius(&s_btn_style, 16);
+
+        lv_style_init(&s_input_style);
+        lv_style_set_radius(&s_input_style, 14);
+        lv_style_set_border_width(&s_input_style, 1);
+        s_styles_ready = 1;
+    }
+    lv_style_set_bg_color(&s_card_style, lv_color_hex(adl_surface()));
+    lv_style_set_border_color(&s_card_style, lv_color_hex(adl_border()));
+    lv_style_set_border_opa(&s_card_style, s_contrast ? 200 : (s_light ? 170 : 180));
+
+    lv_style_set_bg_color(&s_input_style, lv_color_hex(adl_surface_2()));
+    lv_style_set_border_color(&s_input_style, lv_color_hex(adl_border()));
+}
+
+/* remove_style_all ile silinen odak halkasi stilini geri ekle.
+ * Stil nesnesi statik ve tekil; tema yeniden kurulsa da ayni kalir. */
+void adl_focus_ring_attach(lv_obj_t *obj) {
+    if (!obj || !s_ring_on) return;
+    adl_styles_ensure();
     lv_obj_add_style(obj, &s_ring_style, LV_STATE_FOCUSED);
 }
 
@@ -101,7 +130,11 @@ static adl_font_slot_t s_font_cache[ADL_FONT_CACHE_MAX];
 static int             s_font_cache_n = 0;
 
 lv_font_t *adl_font_get(int px) {
+#ifdef ARCTIAN_MOBILE_BUILD
+    if (px < 14) px = 14;
+#else
     if (px < 8) px = 8;
+#endif
     if (px > 240) px = 240;
     for (int i = 0; i < s_font_cache_n; i++) {
         if (s_font_cache[i].px == px) return s_font_cache[i].font;
@@ -125,8 +158,13 @@ void adl_set_font_scale(int percent) {
 int adl_font_scale(void) { return s_font_pct; }
 
 void adl_font_init(void) {
+#ifdef ARCTIAN_MOBILE_BUILD
+    int px = (17 * s_font_pct + 50) / 100;   /* Mobil varsayilan 17px taban boyut */
+    if (px < 16) px = 16;
+#else
     int px = (15 * s_font_pct + 50) / 100;   /* 15 taban boyut */
     if (px < 10) px = 10;
+#endif
     s_font = adl_font_get(px);
 }
 
@@ -143,25 +181,39 @@ void adl_font_apply_scale(void) {
     adl_wolf_theme_init();
 }
 
-/* ---- Odak halkasi: klavye ile gezinirken odaktaki ogeler cizgiyle
- * belirir. Taban tema once uygulanir, halka sonradan eklenir. ---- */
+/* ---- Odak halkasi + One UI 9 varsayilan yaricaplar: klavye ile gezinirken
+ * odaktaki ogeler cizgiyle belirir; varsayilan widget'lar One UI 9 cam
+ * yaricaplariyla gelir. ---- */
 static void ring_apply(lv_theme_t *th, lv_obj_t *obj) {
     (void)th;
+    if (!obj) return;
+    if (lv_obj_get_parent(obj) != NULL) {
+        if (lv_obj_check_type(obj, &lv_obj_class)) {
+            lv_obj_add_style(obj, &s_card_style, 0);
+        }
+#if LV_USE_BUTTON
+        else if (lv_obj_check_type(obj, &lv_button_class)) {
+            lv_obj_add_style(obj, &s_btn_style, 0);
+        }
+#endif
+#if LV_USE_TEXTAREA
+        else if (lv_obj_check_type(obj, &lv_textarea_class)) {
+            lv_obj_add_style(obj, &s_input_style, 0);
+        }
+#endif
+#if LV_USE_DROPDOWN
+        else if (lv_obj_check_type(obj, &lv_dropdown_class)) {
+            lv_obj_add_style(obj, &s_input_style, 0);
+        }
+#endif
+    }
     if (s_ring_on) lv_obj_add_style(obj, &s_ring_style, LV_STATE_FOCUSED);
 }
 
 void adl_wolf_theme_init(void) {
     lv_display_t *d = lv_display_get_default();
 
-    if (!s_ring_ready) {
-        lv_style_init(&s_ring_style);
-        lv_style_set_outline_width(&s_ring_style, 3);
-        lv_style_set_outline_pad(&s_ring_style, 2);
-        lv_style_set_radius(&s_ring_style, 8);
-        s_ring_ready = 1;
-    }
-    /* Vurgu rengi degisince halka rengini de tazele */
-    lv_style_set_outline_color(&s_ring_style, lv_color_hex(s_accent));
+    adl_styles_ensure();
 
     /* 0.6 duzeltmesi: burada 'true' SABIT verilmisti; acik tema secildiginde
      * bile LVGL taban bilesenleri (button/textarea/switch) koyu kaliyordu.

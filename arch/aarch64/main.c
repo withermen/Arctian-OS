@@ -66,6 +66,14 @@ static void cmd_info(void) {
 }
 
 static void cmd_hdmi(void) {
+    const mobile_fb_info_t *mf = mobile_fb_info();
+    if (mf && mf->ready) {
+        rpi4_printf("[simplefb] ready=%d  %ux%u  bpp=%u  stride=%u  fmt=%s\n",
+                    mf->ready, mf->width, mf->height, mf->bpp, mf->stride, mf->format);
+        rpi4_printf("[simplefb] fb_phys=0x%08lx  fb_size=%lu bytes\n",
+                    mf->fb_phys, mf->fb_size);
+        return;
+    }
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
     rpi4_printf("[hdmi] ready=%d  %ux%u  bpp=%u  pitch=%u\n",
                 hi->ready, hi->width, hi->height, hi->depth, hi->pitch);
@@ -131,12 +139,22 @@ static void cmd_usb(void) {
 
 static void cmd_mem(void) {
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    rpi4_printf("[mem] ARM Memory : base=0x%08x  size=0x%08x (%u MB)\n",
-                hi->arm_mem_base, hi->arm_mem_size, hi->arm_mem_size / (1024U * 1024U));
+    const mobile_fb_info_t *mf = mobile_fb_info();
+    const fdt_info_t *fi = fdt_get_info();
+    if (hi->arm_mem_size > 0U) {
+        rpi4_printf("[mem] ARM Memory : base=0x%08x  size=0x%08x (%u MB)\n",
+                    hi->arm_mem_base, hi->arm_mem_size, hi->arm_mem_size / (1024U * 1024U));
+    } else if (fi && fi->has_mem && fi->mem_size > 0ULL) {
+        rpi4_printf("[mem] FDT Memory : base=0x%08lx  size=0x%08lx (%lu MB)\n",
+                    fi->mem_base, fi->mem_size, fi->mem_size / (1024ULL * 1024ULL));
+    }
     rpi4_printf("[mem] Kernel     : %p .. %p (BSS %p .. %p)\n",
                 (void *)__kernel_start, (void *)__kernel_end,
                 (void *)__bss_start, (void *)__bss_end);
-    if (hi->ready) {
+    if (mf && mf->ready) {
+        rpi4_printf("[mem] Framebuffer: 0x%08lx .. 0x%08lx (%lu KB)\n",
+                    mf->fb_phys, mf->fb_phys + mf->fb_size, mf->fb_size / 1024ULL);
+    } else if (hi->ready) {
         rpi4_printf("[mem] Framebuffer: 0x%08lx .. 0x%08lx (%u KB)\n",
                     hi->fb_phys, hi->fb_phys + hi->fb_size, hi->fb_size / 1024U);
     }
@@ -159,8 +177,14 @@ static void cmd_help(void) {
 static void run_shell(void) {
     char line[128];
     size_t len = 0;
+#ifdef ARCTIAN_MOBILE_BUILD
+    const char *prompt = "arctian-mobile> ";
+#else
+    const fdt_info_t *fi = fdt_get_info();
+    const char *prompt = (fi->board == BOARD_MOBILE_ARM64) ? "arctian-mobile> " : "arctian-rpi4> ";
+#endif
 
-    rpi4_printf("\narctian-rpi4> ");
+    rpi4_printf("\n%s", prompt);
     while (1) {
         char c = uart_getc();
         if (c == '\r' || c == '\n') {
@@ -189,36 +213,52 @@ static void run_shell(void) {
                 }
             }
             len = 0;
-            rpi4_printf("arctian-rpi4> ");
+            rpi4_printf("%s", prompt);
         } else if (c == '\b' || c == 0x7F) {
             if (len > 0) {
                 len--;
                 uart_puts("\b \b");
                 hdmi_putc('\b');
+                mobile_fb_putc('\b');
             }
         } else if (c >= 0x20 && c <= 0x7E) {
             if (len + 1 < sizeof(line)) {
                 line[len++] = c;
                 uart_putc(c);
                 hdmi_putc(c);
+                mobile_fb_putc(c);
             }
         }
     }
 }
 
-static void log_fdt_summary(int to_hdmi) {
+static void log_fdt_summary(int to_display) {
     const fdt_info_t *fi = fdt_get_info();
-    if (to_hdmi) {
-        hdmi_printf("[fdt] board=%s (%s) model=%s mem=",
-                    fi->board_name, fdt_board_display_name(fi->board),
-                    fi->model[0] ? fi->model : "n/a");
-        if (fi->has_mem && fi->mem_size > 0ULL) {
-            hdmi_printf("0x%lx+0x%lx(%luMB)",
-                        fi->mem_base, fi->mem_size, fi->mem_size / (1024ULL * 1024ULL));
+    if (to_display) {
+        const mobile_fb_info_t *mf = mobile_fb_info();
+        if (mf && mf->ready) {
+            mobile_fb_printf("[fdt] board=%s (%s) model=%s mem=",
+                             fi->board_name, fdt_board_display_name(fi->board),
+                             fi->model[0] ? fi->model : "n/a");
+            if (fi->has_mem && fi->mem_size > 0ULL) {
+                mobile_fb_printf("0x%lx+0x%lx(%luMB)",
+                                 fi->mem_base, fi->mem_size, fi->mem_size / (1024ULL * 1024ULL));
+            } else {
+                mobile_fb_printf("n/a");
+            }
+            mobile_fb_printf(" uart0=0x%lx gicd=0x%lx\n", fi->uart0_base, fi->gicd_base);
         } else {
-            hdmi_printf("n/a");
+            hdmi_printf("[fdt] board=%s (%s) model=%s mem=",
+                        fi->board_name, fdt_board_display_name(fi->board),
+                        fi->model[0] ? fi->model : "n/a");
+            if (fi->has_mem && fi->mem_size > 0ULL) {
+                hdmi_printf("0x%lx+0x%lx(%luMB)",
+                            fi->mem_base, fi->mem_size, fi->mem_size / (1024ULL * 1024ULL));
+            } else {
+                hdmi_printf("n/a");
+            }
+            hdmi_printf(" uart0=0x%lx gicd=0x%lx\n", fi->uart0_base, fi->gicd_base);
         }
-        hdmi_printf(" uart0=0x%lx gicd=0x%lx\n", fi->uart0_base, fi->gicd_base);
     } else {
         uart_printf("[fdt] board=%s (%s) model=%s mem=",
                     fi->board_name, fdt_board_display_name(fi->board),
@@ -244,26 +284,83 @@ void arm64_kmain(uint64_t dtb_ptr) {
     mmu_init();
 
     const fdt_info_t *fi = fdt_get_info();
-    uart_printf("\n[rpi4] Arctian OS 1.5.0 (%s AArch64) booting...\n",
-                fdt_board_display_name(fi->board));
-    uart_printf("[rpi4] DTB pointer: 0x%016lx (%s)\n",
-                dtb_ptr, fi->valid ? "valid FDT" : "fallback");
+#ifdef ARCTIAN_MOBILE_BUILD
+    const int is_mobile_build = 1;
+#else
+    const int is_mobile_build = 0;
+#endif
+    const int is_mobile_board = (fi->board == BOARD_MOBILE_ARM64);
+    const int is_mobile       = is_mobile_build || is_mobile_board;
+    const char *tag           = is_mobile ? "mobile" : "rpi4";
+
+    uart_printf("\n[%s] Arctian OS 1.5.0 (%s AArch64) booting...\n",
+                tag, fdt_board_display_name(fi->board));
+    uart_printf("[%s] DTB pointer: 0x%016lx (%s)\n",
+                tag, dtb_ptr, fi->valid ? "valid FDT" : "fallback");
     log_fdt_summary(0);
     uart_printf("[mmu] 1:1 identity MMU enabled (RAM WB + FB NC + MMIO Device)\n");
 
-    int hdmi_ok = hdmi_init();
+    int hdmi_ok = 0;
+    int mfb_ok  = 0;
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    if (hdmi_ok) {
-        hdmi_printf("[rpi4] Arctian OS 1.5.0 (%s AArch64) booting...\n",
-                    fdt_board_display_name(fi->board));
-        hdmi_printf("[rpi4] DTB pointer: 0x%016lx (%s)\n",
-                    dtb_ptr, fi->valid ? "valid FDT" : "fallback");
-        log_fdt_summary(1);
-        rpi4_printf("[hdmi] %ux%u %ubpp pitch=%u fb_phys=0x%08lx edid=%s\n",
-                    hi->width, hi->height, hi->depth, hi->pitch,
-                    hi->fb_phys, hi->edid_valid_hdr ? hi->edid_mfr : "none");
-    } else {
-        uart_printf("[hdmi] Mailbox framebuffer init failed (headless mode)\n");
+    const mobile_fb_info_t *mf = mobile_fb_info();
+
+    if (is_mobile && fi->has_simplefb) {
+        mfb_ok = mobile_fb_init();
+        mf = mobile_fb_info();
+        if (mfb_ok) {
+            mobile_fb_printf("[%s] Arctian OS 1.5.0 (%s AArch64) booting...\n",
+                             tag, fdt_board_display_name(fi->board));
+            mobile_fb_printf("[%s] DTB pointer: 0x%016lx (%s)\n",
+                             tag, dtb_ptr, fi->valid ? "valid FDT" : "fallback");
+            log_fdt_summary(1);
+            rpi4_printf("[simplefb] %ux%u %ubpp stride=%u fmt=%s fb_phys=0x%08lx\n",
+                        mf->width, mf->height, mf->bpp, mf->stride,
+                        mf->format, mf->fb_phys);
+        } else {
+            uart_printf("[simplefb] Framebuffer init failed (headless mode)\n");
+        }
+    }
+
+    if (is_mobile && !mfb_ok) {
+        int can_rpi4_hdmi = (fi->board == BOARD_RPI4) ||
+                            (fi->board == BOARD_GENERIC_ARM64 && !fi->valid && fi->mbox_base != 0ULL);
+        if (can_rpi4_hdmi) {
+            hdmi_ok = hdmi_init_mode(720U, 1280U);
+            if (!hdmi_ok) {
+                hdmi_ok = hdmi_init_mode(540U, 960U);
+            }
+            hi = hdmi_get_info();
+            if (hdmi_ok) {
+                hdmi_printf("[%s] Arctian OS 1.5.0 (%s AArch64) booting...\n",
+                            tag, fdt_board_display_name(fi->board));
+                hdmi_printf("[%s] DTB pointer: 0x%016lx (%s)\n",
+                            tag, dtb_ptr, fi->valid ? "valid FDT" : "fallback");
+                log_fdt_summary(1);
+                rpi4_printf("[hdmi-mobile] %ux%u %ubpp pitch=%u fb_phys=0x%08lx edid=%s\n",
+                            hi->width, hi->height, hi->depth, hi->pitch,
+                            hi->fb_phys, hi->edid_valid_hdr ? hi->edid_mfr : "none");
+            } else {
+                uart_printf("[mobile] No simple-framebuffer and HDMI fallback failed (headless mode)\n");
+            }
+        } else {
+            uart_printf("[mobile] No simple-framebuffer node in FDT (headless mode)\n");
+        }
+    } else if (!is_mobile) {
+        hdmi_ok = hdmi_init();
+        hi = hdmi_get_info();
+        if (hdmi_ok) {
+            hdmi_printf("[rpi4] Arctian OS 1.5.0 (%s AArch64) booting...\n",
+                        fdt_board_display_name(fi->board));
+            hdmi_printf("[rpi4] DTB pointer: 0x%016lx (%s)\n",
+                        dtb_ptr, fi->valid ? "valid FDT" : "fallback");
+            log_fdt_summary(1);
+            rpi4_printf("[hdmi] %ux%u %ubpp pitch=%u fb_phys=0x%08lx edid=%s\n",
+                        hi->width, hi->height, hi->depth, hi->pitch,
+                        hi->fb_phys, hi->edid_valid_hdr ? hi->edid_mfr : "none");
+        } else {
+            uart_printf("[hdmi] Mailbox framebuffer init failed (headless mode)\n");
+        }
     }
 
     timer_init();
@@ -273,17 +370,22 @@ void arm64_kmain(uint64_t dtb_ptr) {
     rpi4_printf("[gic] GIC-400 initialized (IIDR=0x%08x, %u IRQs)\n",
                 gic_get_iidr(), gic_get_num_irqs());
 
-    hw_probe_all();
-    const rpi4_hw_info_t *hw = hw_probe_get_info();
-    rpi4_printf("[probe] GENET=%s(0x%08x) PCIe=%s(0x%08x) EMMC2=%s(0x%08x) SDIO=%s(0x%08x)\n",
-                hw->genet_ok ? "ok" : "n/a", hw->genet_rev,
-                hw->pcie_ok  ? "ok" : "n/a", hw->pcie_id,
-                hw->emmc2_ok ? "ok" : "n/a", hw->emmc2_ver,
-                hw->sdio_ok  ? "ok" : "n/a", hw->sdio_ver);
+    if (!is_mobile) {
+        hw_probe_all();
+        const rpi4_hw_info_t *hw = hw_probe_get_info();
+        rpi4_printf("[probe] GENET=%s(0x%08x) PCIe=%s(0x%08x) EMMC2=%s(0x%08x) SDIO=%s(0x%08x)\n",
+                    hw->genet_ok ? "ok" : "n/a", hw->genet_rev,
+                    hw->pcie_ok  ? "ok" : "n/a", hw->pcie_id,
+                    hw->emmc2_ok ? "ok" : "n/a", hw->emmc2_ver,
+                    hw->sdio_ok  ? "ok" : "n/a", hw->sdio_ver);
 
-    xhci_rpi4_init();
-    genet_rpi4_init();
-    brcm_wifi_init();
+        xhci_rpi4_init();
+        genet_rpi4_init();
+        brcm_wifi_init();
+    } else {
+        mobile_touch_init();
+        rpi4_printf("[mobile] Touch ring buffer initialized; skipped RPi4 VL805/GENET/BCM43455 init\n");
+    }
 
     cmd_info();
     cmd_mem();
@@ -291,12 +393,14 @@ void arm64_kmain(uint64_t dtb_ptr) {
     void *asi = asi_arm64_init();
     el0_posix_selftest();
 
-    if (hdmi_ok && hi->ready && hi->fb_phys != 0ULL) {
+    int has_fb = (mfb_ok && mf && mf->ready && mf->fb_phys != 0ULL) ||
+                 (hdmi_ok && hi && hi->ready && hi->fb_phys != 0ULL);
+    if (has_fb) {
         uart_printf("[desktop] Launching Arctian OS LVGL Liquid Glass Desktop...\n");
         desktop_main(asi);
         uart_printf("[desktop] desktop_main returned unexpectedly; falling back to shell\n");
     } else {
-        uart_printf("[desktop] No HDMI framebuffer; starting serial shell\n");
+        uart_printf("[desktop] No framebuffer; starting serial shell\n");
     }
 
     cmd_help();

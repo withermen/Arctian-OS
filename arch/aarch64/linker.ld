@@ -33,6 +33,7 @@ SECTIONS
     __bss_end = .;
 
     __kernel_end = .;
+    __kernel_image_size = __kernel_end - __kernel_start;
 
     . = ALIGN(4096);
     __heap_start = .;

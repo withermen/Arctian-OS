@@ -25,6 +25,7 @@ extern void arm64_net_coop_poll(void);
 #define PAGE_PXN          (1ULL << 53)
 #define PAGE_UXN          (1ULL << 54)
 #define PAGE_SW_USER      (1ULL << 55)  /* Software bit: page owned by EL0 */
+#define PAGE_SW_SHARED    (1ULL << 56)  /* Software bit: shared gfx/shm page */
 #define PAGE_PA_MASK      0x0000FFFFFFFFF000ULL
 
 #define PAGE_SIZE         4096ULL
@@ -200,8 +201,14 @@ typedef enum {
     EL0_FD_PIPE_WRITE,
     EL0_FD_EVENTFD,
     EL0_FD_EPOLL,
-    EL0_FD_SOCKET
+    EL0_FD_SOCKET,
+    EL0_FD_GFX
 } el0_fd_kind_t;
+
+typedef struct {
+    int refs;
+    int win_id;
+} el0_gfx_fd_t;
 
 typedef struct {
     el0_fd_kind_t kind;
@@ -222,6 +229,34 @@ typedef struct {
 
 _Static_assert(sizeof(el0_stack_t) == 24, "el0_stack_t size mismatch");
 
+typedef enum {
+    EL0_THREAD_RUNNABLE = 0,
+    EL0_THREAD_FUTEX_WAIT,
+    EL0_THREAD_NANOSLEEP
+} el0_thread_sleep_t;
+
+typedef struct {
+    int                used;
+    int                exited;
+    int                tid;                 /* >= 1 */
+    pt_regs_arm64_t    regs;
+    uint64_t           qregs[64];           /* Saved q0..q31 (512 bytes above pt_regs_arm64_t) */
+    uint64_t           tpidr_el0;
+    uint64_t           clear_child_tid;
+    uint64_t           robust_list_head;
+    uint64_t           robust_list_len;
+    uint64_t           waiting_futex_uaddr;
+    uint64_t           waiting_futex_pa;
+    uint32_t           futex_bitset;
+    uint64_t           wake_deadline_us;
+    uint64_t           nanosleep_urem;
+    int                has_deadline;
+    int                futex_woken;
+    el0_thread_sleep_t sleep_reason;
+    el0_stack_t        sig_stack;
+    char               comm[16];
+} el0_thread_t;
+
 typedef struct {
     uint64_t          *l1;
     el0_alloc_chunk_t *allocs;
@@ -229,16 +264,14 @@ typedef struct {
     uint64_t           brk_cur;
     uint64_t           brk_limit;
     uint64_t           mmap_next;
-    uint64_t           clear_child_tid;
-    uint64_t           robust_list_head;
-    uint64_t           robust_list_len;
     uint64_t           prng_state;
     uint32_t           next_memfd_id;
     char               cwd[128];
     char               exec_path[128];
-    char               comm[16];
-    el0_stack_t        sig_stack;
     el0_fd_t           fds[EL0_MAX_FDS];
+    el0_thread_t       threads[EL0_MAX_THREADS];
+    int                current_thread;
+    int                next_tid;
 } el0_vm_t;
 
 /* Linux AArch64 struct new_utsname (390 bytes) */
@@ -410,6 +443,10 @@ static el0_vm_t *g_current_vm = NULL;
 static el0_socket_t *g_el0_udp_socks[EL0_UDP_SOCK_MAX];
 static uint16_t g_el0_udp_next_port = 50000;
 
+int arm64_el0_is_active(void) {
+    return g_current_vm != NULL;
+}
+
 static inline uint16_t el0_be16(uint16_t v) {
     return (uint16_t)((v >> 8) | (v << 8));
 }
@@ -514,8 +551,14 @@ static int vm_init(el0_vm_t *vm) {
     }
     vm->next_memfd_id = 1;
     kstrncpy_safe(vm->cwd, "/", sizeof(vm->cwd));
-    kstrncpy_safe(vm->comm, "el0", sizeof(vm->comm));
-    vm->sig_stack.ss_flags = EL0_SS_DISABLE;
+    vm->current_thread = 0;
+    vm->next_tid = 2;
+    vm->threads[0].used = 1;
+    vm->threads[0].exited = 0;
+    vm->threads[0].tid = 1;
+    vm->threads[0].sleep_reason = EL0_THREAD_RUNNABLE;
+    vm->threads[0].sig_stack.ss_flags = EL0_SS_DISABLE;
+    kstrncpy_safe(vm->threads[0].comm, "el0", sizeof(vm->threads[0].comm));
 
     vm->l1 = (uint64_t *)vm_alloc_page_4k(vm);
     if (!vm->l1) {
@@ -656,7 +699,8 @@ static void *vm_map_user_page_opts(el0_vm_t *vm, uint64_t va,
         return NULL;
     }
 
-    if ((*slot & 3ULL) == PAGE_DESC_PAGE && (*slot & PAGE_SW_USER) != 0ULL) {
+    if ((*slot & 3ULL) == PAGE_DESC_PAGE &&
+        (*slot & PAGE_SW_USER) != 0ULL && (*slot & PAGE_SW_SHARED) == 0ULL) {
         void *existing = (void *)(uintptr_t)(*slot & PAGE_PA_MASK);
         if (replace_existing) {
             kmemset(existing, 0, PAGE_SIZE);
@@ -689,6 +733,17 @@ static void *vm_map_user_page_opts(el0_vm_t *vm, uint64_t va,
 
 static void *vm_map_user_page(el0_vm_t *vm, uint64_t va, int writable, int executable) {
     return vm_map_user_page_opts(vm, va, writable, executable, 1, 0);
+}
+
+static int vm_map_shared_page(el0_vm_t *vm, uint64_t va, uint64_t pa,
+                              int writable, int executable, int accessible) {
+    uint64_t *slot = vm_get_or_create_l3_slot(vm, va, 1);
+    if (!slot) {
+        return 0;
+    }
+    uint64_t attrs = build_user_pte_attrs(writable, executable, accessible) | PAGE_SW_SHARED;
+    *slot = (pa & PAGE_PA_MASK) | attrs;
+    return 1;
 }
 
 static uintptr_t vm_translate_user(el0_vm_t *vm, uint64_t uaddr, int write_access) {
@@ -930,6 +985,9 @@ static void retain_fd_priv(const el0_fd_t *f) {
             sk->refs++;
             break;
         }
+        case EL0_FD_GFX:
+            ((el0_gfx_fd_t *)f->priv)->refs++;
+            break;
         default:
             break;
     }
@@ -1349,6 +1407,14 @@ static void close_fd_slot(el0_vm_t *vm, int fd) {
                 }
                 break;
             }
+            case EL0_FD_GFX: {
+                el0_gfx_fd_t *gh = (el0_gfx_fd_t *)f->priv;
+                if (--gh->refs <= 0) {
+                    arm64_gfx_win_close(gh->win_id);
+                    kfree(gh);
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -1435,6 +1501,7 @@ static void emit_console_buf(const char *buf, size_t len) {
     for (size_t i = 0; i < len; i++) {
         uart_putc(buf[i]);
         hdmi_putc(buf[i]);
+        mobile_fb_putc(buf[i]);
         el0_log_putc(buf[i]);
     }
 }
@@ -1683,6 +1750,23 @@ static int64_t sys_read_fd(el0_vm_t *vm, int fd, uint64_t ubuf, size_t count) {
             }
         }
         return (int64_t)done;
+    }
+    if (kind == EL0_FD_GFX && vm->fds[fd].priv) {
+        if (count < sizeof(arctian_gfx_event_t)) {
+            return -EL0_EINVAL;
+        }
+        el0_gfx_fd_t *gh = (el0_gfx_fd_t *)vm->fds[fd].priv;
+        arctian_gfx_event_t evs[16];
+        size_t max_ev = count / sizeof(arctian_gfx_event_t);
+        if (max_ev > 16U) max_ev = 16U;
+        int64_t n_ev = arm64_gfx_win_read_events(gh->win_id, evs, max_ev,
+                                                 (vm->fds[fd].flags & EL0_O_NONBLOCK) != 0);
+        if (n_ev <= 0) return n_ev;
+        size_t bytes = (size_t)n_ev * sizeof(arctian_gfx_event_t);
+        if (el0_copy_to_user(vm, ubuf, evs, bytes) < 0) {
+            return -EL0_EFAULT;
+        }
+        return (int64_t)bytes;
     }
     if (kind == EL0_FD_STDIN) {
         size_t got = 0;
@@ -2460,18 +2544,35 @@ static int64_t sys_mmap(el0_vm_t *vm, uint64_t addr, uint64_t len, int prot, int
     }
     int is_anon = (flags & EL0_MAP_ANONYMOUS) != 0;
     const char *file_path = NULL;
+    uint64_t gfx_pa    = 0ULL;
+    uint64_t gfx_bytes = 0ULL;
+    int      is_gfx    = 0;
     if (!is_anon) {
-        if (fd < 0 || fd >= EL0_MAX_FDS ||
-            (vm->fds[fd].kind != EL0_FD_VFS_FILE && vm->fds[fd].kind != EL0_FD_MEMFD)) {
+        if (fd < 0 || fd >= EL0_MAX_FDS || vm->fds[fd].kind == EL0_FD_NONE) {
             return -EL0_EBADF;
         }
         if (off < 0 || ((uint64_t)off & PAGE_MASK) != 0ULL) {
             return -EL0_EINVAL;
         }
-        file_path = vm->fds[fd].path;
+        if (vm->fds[fd].kind == EL0_FD_GFX && vm->fds[fd].priv) {
+            el0_gfx_fd_t *gh = (el0_gfx_fd_t *)vm->fds[fd].priv;
+            if (arm64_gfx_win_mmap_info(gh->win_id, &gfx_pa, &gfx_bytes) < 0) {
+                return -EL0_EBADF;
+            }
+            is_gfx = 1;
+        } else if (vm->fds[fd].kind == EL0_FD_VFS_FILE || vm->fds[fd].kind == EL0_FD_MEMFD) {
+            file_path = vm->fds[fd].path;
+        } else {
+            return -EL0_EBADF;
+        }
     }
 
     uint64_t aligned_len = align_up_4k(len);
+    if (is_gfx) {
+        if ((uint64_t)off >= gfx_bytes || aligned_len > gfx_bytes - (uint64_t)off) {
+            return -EL0_EINVAL;
+        }
+    }
     uint64_t base = 0ULL;
     int is_fixed = (flags & EL0_MAP_FIXED) != 0;
     if (is_fixed) {
@@ -2492,6 +2593,13 @@ static int64_t sys_mmap(el0_vm_t *vm, uint64_t addr, uint64_t len, int prot, int
     int accessible = (prot & (EL0_PROT_READ | EL0_PROT_WRITE | EL0_PROT_EXEC)) != 0;
 
     for (uint64_t off_va = 0; off_va < aligned_len; off_va += PAGE_SIZE) {
+        if (is_gfx) {
+            if (!vm_map_shared_page(vm, base + off_va, gfx_pa + (uint64_t)off + off_va,
+                                    writable, executable, accessible)) {
+                return -EL0_ENOMEM;
+            }
+            continue;
+        }
         void *pa = vm_map_user_page_opts(vm, base + off_va, writable, executable, accessible, is_fixed);
         if (!pa) {
             return -EL0_ENOMEM;
@@ -2518,7 +2626,8 @@ static int64_t sys_munmap(el0_vm_t *vm, uint64_t addr, uint64_t len) {
     uint64_t aligned_len = align_up_4k(len);
     for (uint64_t off_va = 0; off_va < aligned_len; off_va += PAGE_SIZE) {
         uint64_t *slot = vm_get_or_create_l3_slot(vm, addr + off_va, 0);
-        if (slot && (*slot & 3ULL) == PAGE_DESC_PAGE && (*slot & PAGE_SW_USER) != 0ULL) {
+        if (slot && (*slot & 3ULL) == PAGE_DESC_PAGE &&
+            ((*slot & PAGE_SW_USER) != 0ULL || (*slot & PAGE_SW_SHARED) != 0ULL)) {
             *slot = 0ULL;
         }
     }
@@ -2540,11 +2649,13 @@ static int64_t sys_mprotect(el0_vm_t *vm, uint64_t addr, uint64_t len, int prot)
 
     for (uint64_t off_va = 0; off_va < aligned_len; off_va += PAGE_SIZE) {
         uint64_t *slot = vm_get_or_create_l3_slot(vm, addr + off_va, 0);
-        if (!slot || (*slot & 3ULL) != PAGE_DESC_PAGE || (*slot & PAGE_SW_USER) == 0ULL) {
+        if (!slot || (*slot & 3ULL) != PAGE_DESC_PAGE ||
+            ((*slot & PAGE_SW_USER) == 0ULL && (*slot & PAGE_SW_SHARED) == 0ULL)) {
             continue;
         }
         uint64_t pa = *slot & PAGE_PA_MASK;
-        *slot = pa | build_user_pte_attrs(writable, executable, accessible);
+        uint64_t sw = *slot & PAGE_SW_SHARED;
+        *slot = pa | build_user_pte_attrs(writable, executable, accessible) | sw;
         if (executable) {
             dcache_clean_inv((const void *)(uintptr_t)pa, PAGE_SIZE);
         }
@@ -2565,7 +2676,8 @@ static int64_t sys_madvise(el0_vm_t *vm, uint64_t addr, uint64_t len, int advice
         for (uint64_t off_va = 0; off_va < aligned_len; off_va += PAGE_SIZE) {
             uint64_t *slot = vm_get_or_create_l3_slot(vm, addr + off_va, 0);
             if (slot && (*slot & 3ULL) == PAGE_DESC_PAGE &&
-                (*slot & PAGE_SW_USER) != 0ULL && (*slot & PAGE_AP_MASK) == PAGE_AP_EL0_RW) {
+                (*slot & PAGE_SW_USER) != 0ULL && (*slot & PAGE_SW_SHARED) == 0ULL &&
+                (*slot & PAGE_AP_MASK) == PAGE_AP_EL0_RW) {
                 kmemset((void *)(uintptr_t)(*slot & PAGE_PA_MASK), 0, PAGE_SIZE);
             }
         }
@@ -2613,7 +2725,217 @@ static int64_t sys_clock_getres(el0_vm_t *vm, int clk_id, uint64_t ures) {
     return el0_copy_to_user(vm, ures, &ts, sizeof(ts));
 }
 
-static int64_t sys_nanosleep(el0_vm_t *vm, uint64_t ureq, uint64_t urem) {
+/* --- EL0 Thread Scheduler, Timer Preemption, Nanosleep & Futex --- */
+
+static uint64_t g_el0_quantum_ticks = 0;
+
+static uint64_t el0_clock_now_us(void) {
+    uint64_t freq = timer_freq();
+    if (freq == 0ULL) {
+        freq = 54000000ULL;
+    }
+    uint64_t ticks = timer_ticks();
+    return (ticks / freq) * 1000000ULL + ((ticks % freq) * 1000000ULL) / freq;
+}
+
+static void el0_timer_rearm(void) {
+    uint64_t q = g_el0_quantum_ticks;
+    if (q == 0ULL) {
+        uint64_t freq = timer_freq();
+        if (freq == 0ULL) {
+            freq = 54000000ULL;
+        }
+        q = freq / 200ULL; /* 5 ms preemptive quantum */
+        if (q < 1000ULL) {
+            q = 1000ULL;
+        }
+        g_el0_quantum_ticks = q;
+    }
+    __asm__ volatile("msr cntp_tval_el0, %0" :: "r"(q) : "memory");
+    uint64_t ctl = 1ULL; /* ENABLE=1, IMASK=0 */
+    __asm__ volatile("msr cntp_ctl_el0, %0" :: "r"(ctl) : "memory");
+    isb();
+}
+
+static void el0_timer_start(void) {
+    if (gic_get_num_irqs() > 30U) {
+        gic_enable_irq(30U); /* Non-secure EL1 physical timer (PPI 14 -> IRQ 30) */
+        el0_timer_rearm();
+    }
+}
+
+static void el0_timer_stop(void) {
+    __asm__ volatile("msr cntp_ctl_el0, xzr" ::: "memory");
+    isb();
+}
+
+static inline el0_thread_t *vm_cur_thread(el0_vm_t *vm) {
+    int idx = vm->current_thread;
+    if (idx < 0 || idx >= EL0_MAX_THREADS) {
+        idx = 0;
+    }
+    return &vm->threads[idx];
+}
+
+static el0_thread_t *vm_find_thread_by_tid(el0_vm_t *vm, int tid) {
+    if (tid <= 0) {
+        return NULL;
+    }
+    for (int i = 0; i < EL0_MAX_THREADS; i++) {
+        if (vm->threads[i].used && !vm->threads[i].exited && vm->threads[i].tid == tid) {
+            return &vm->threads[i];
+        }
+    }
+    return NULL;
+}
+
+static int vm_active_thread_count(const el0_vm_t *vm) {
+    int n = 0;
+    for (int i = 0; i < EL0_MAX_THREADS; i++) {
+        if (vm->threads[i].used && !vm->threads[i].exited) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static int vm_has_other_runnable(const el0_vm_t *vm) {
+    for (int i = 0; i < EL0_MAX_THREADS; i++) {
+        if (i == vm->current_thread) {
+            continue;
+        }
+        if (vm->threads[i].used && !vm->threads[i].exited &&
+            vm->threads[i].sleep_reason == EL0_THREAD_RUNNABLE) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void el0_save_frame(el0_vm_t *vm, const pt_regs_arm64_t *regs) {
+    int cur_idx = vm->current_thread;
+    if (cur_idx < 0 || cur_idx >= EL0_MAX_THREADS) {
+        return;
+    }
+    el0_thread_t *cur = &vm->threads[cur_idx];
+    if (cur->used && !cur->exited) {
+        cur->regs = *regs;
+        cur->tpidr_el0 = regs->tpidr_el0;
+        kmemcpy(cur->qregs, (const void *)(regs + 1), sizeof(cur->qregs));
+    }
+}
+
+static void el0_load_frame(el0_vm_t *vm, pt_regs_arm64_t *regs, int next_idx) {
+    el0_thread_t *nxt = &vm->threads[next_idx];
+    *regs = nxt->regs;
+    regs->tpidr_el0 = nxt->tpidr_el0;
+    kmemcpy((void *)(regs + 1), nxt->qregs, sizeof(nxt->qregs));
+    vm->current_thread = next_idx;
+}
+
+static void el0_wake_expired_threads(el0_vm_t *vm, uint64_t now_us) {
+    for (int i = 0; i < EL0_MAX_THREADS; i++) {
+        el0_thread_t *t = &vm->threads[i];
+        if (!t->used || t->exited || t->sleep_reason == EL0_THREAD_RUNNABLE || !t->has_deadline) {
+            continue;
+        }
+        if (now_us < t->wake_deadline_us) {
+            continue;
+        }
+        if (t->sleep_reason == EL0_THREAD_NANOSLEEP) {
+            int64_t rc = 0;
+            if (t->nanosleep_urem != 0ULL) {
+                el0_timespec_t zero = { 0, 0 };
+                if (el0_copy_to_user(vm, t->nanosleep_urem, &zero, sizeof(zero)) < 0) {
+                    rc = -EL0_EFAULT;
+                }
+            }
+            t->regs.regs[0] = (uint64_t)rc;
+            t->nanosleep_urem = 0ULL;
+        } else if (t->sleep_reason == EL0_THREAD_FUTEX_WAIT) {
+            t->futex_woken = 0;
+            t->waiting_futex_uaddr = 0ULL;
+            t->waiting_futex_pa = 0ULL;
+            t->regs.regs[0] = (uint64_t)(int64_t)(-EL0_ETIMEDOUT);
+        }
+        t->has_deadline = 0;
+        t->sleep_reason = EL0_THREAD_RUNNABLE;
+    }
+}
+
+static int el0_pick_next_runnable(const el0_vm_t *vm, int include_cur) {
+    int cur = vm->current_thread;
+    for (int off = 1; off <= EL0_MAX_THREADS; off++) {
+        int idx = (cur + off) % EL0_MAX_THREADS;
+        if (!include_cur && idx == cur) {
+            continue;
+        }
+        const el0_thread_t *t = &vm->threads[idx];
+        if (t->used && !t->exited && t->sleep_reason == EL0_THREAD_RUNNABLE) {
+            return idx;
+        }
+    }
+    return -1;
+}
+
+static void el0_schedule_preempt(el0_vm_t *vm, pt_regs_arm64_t *regs) {
+    int next_idx = el0_pick_next_runnable(vm, 0);
+    if (next_idx < 0) {
+        return;
+    }
+    el0_save_frame(vm, regs);
+    el0_load_frame(vm, regs, next_idx);
+}
+
+static void el0_schedule_block(el0_vm_t *vm, pt_regs_arm64_t *regs) {
+    el0_save_frame(vm, regs);
+
+    for (;;) {
+        el0_wake_expired_threads(vm, el0_clock_now_us());
+        int next_idx = el0_pick_next_runnable(vm, 1);
+        if (next_idx >= 0) {
+            el0_load_frame(vm, regs, next_idx);
+            return;
+        }
+
+        int any_deadline = 0;
+        int fallback_idx = -1;
+        for (int i = 0; i < EL0_MAX_THREADS; i++) {
+            if (!vm->threads[i].used || vm->threads[i].exited) {
+                continue;
+            }
+            if (fallback_idx < 0) {
+                fallback_idx = i;
+            }
+            if (vm->threads[i].has_deadline) {
+                any_deadline = 1;
+                break;
+            }
+        }
+
+        if (!any_deadline) {
+            /* All remaining threads are blocked in untimed futex_wait: avoid kernel hang */
+            if (fallback_idx < 0) {
+                arm64_exit_el0(0);
+            }
+            el0_thread_t *fb = &vm->threads[fallback_idx];
+            fb->sleep_reason = EL0_THREAD_RUNNABLE;
+            fb->waiting_futex_uaddr = 0ULL;
+            fb->waiting_futex_pa = 0ULL;
+            fb->has_deadline = 0;
+            fb->regs.regs[0] = (uint64_t)(int64_t)(-EL0_EAGAIN);
+            el0_load_frame(vm, regs, fallback_idx);
+            return;
+        }
+
+        arm64_net_coop_poll();
+        udelay(200);
+    }
+}
+
+static int64_t sys_nanosleep_thr(el0_vm_t *vm, pt_regs_arm64_t *regs,
+                                 uint64_t ureq, uint64_t urem, int flags,
+                                 int *skip_ret_write) {
     el0_timespec_t req;
     if (el0_copy_from_user(vm, &req, ureq, sizeof(req)) < 0) {
         return -EL0_EFAULT;
@@ -2621,7 +2943,36 @@ static int64_t sys_nanosleep(el0_vm_t *vm, uint64_t ureq, uint64_t urem) {
     if (req.tv_sec < 0 || req.tv_nsec < 0 || req.tv_nsec >= 1000000000LL) {
         return -EL0_EINVAL;
     }
-    uint64_t us = (uint64_t)req.tv_sec * 1000000ULL + (uint64_t)req.tv_nsec / 1000ULL;
+    uint64_t now_us = el0_clock_now_us();
+    uint64_t target_us = 0ULL;
+    uint64_t us = 0ULL;
+    if ((flags & 1) != 0) {
+        /* TIMER_ABSTIME */
+        target_us = (uint64_t)req.tv_sec * 1000000ULL + (uint64_t)req.tv_nsec / 1000ULL;
+        if (target_us <= now_us) {
+            return 0;
+        }
+        us = target_us - now_us;
+        urem = 0ULL;
+    } else {
+        us = (uint64_t)req.tv_sec * 1000000ULL + (uint64_t)req.tv_nsec / 1000ULL;
+        if (us == 0ULL && req.tv_nsec > 0) {
+            us = 1ULL;
+        }
+        target_us = now_us + us;
+    }
+
+    if (us > 0ULL && vm_active_thread_count(vm) > 1) {
+        el0_thread_t *cur = vm_cur_thread(vm);
+        cur->sleep_reason = EL0_THREAD_NANOSLEEP;
+        cur->has_deadline = 1;
+        cur->wake_deadline_us = target_us;
+        cur->nanosleep_urem = urem;
+        *skip_ret_write = 1;
+        el0_schedule_block(vm, regs);
+        return 0;
+    }
+
     if (us > 10000000ULL) {
         us = 10000000ULL;
     }
@@ -2637,12 +2988,48 @@ static int64_t sys_nanosleep(el0_vm_t *vm, uint64_t ureq, uint64_t urem) {
     return 0;
 }
 
-static int64_t sys_futex(el0_vm_t *vm, uint64_t uaddr, int op, uint32_t val,
-                         uint64_t utimeout, uint64_t uaddr2, uint32_t val3) {
-    (void)uaddr2;
-    (void)val3;
+static int el0_futex_wake_locked(el0_vm_t *vm, uint64_t uaddr, uint64_t pa,
+                                 int max_wake, uint32_t bitset) {
+    if (max_wake <= 0 || bitset == 0U) {
+        return 0;
+    }
+    int woken = 0;
+    int cur = vm->current_thread;
+    for (int off = 1; off <= EL0_MAX_THREADS && woken < max_wake; off++) {
+        int idx = (cur + off) % EL0_MAX_THREADS;
+        el0_thread_t *t = &vm->threads[idx];
+        if (!t->used || t->exited || t->sleep_reason != EL0_THREAD_FUTEX_WAIT) {
+            continue;
+        }
+        int addr_match = (t->waiting_futex_uaddr == uaddr) ||
+                         (pa != 0ULL && t->waiting_futex_pa == pa);
+        if (!addr_match || (t->futex_bitset & bitset) == 0U) {
+            continue;
+        }
+        t->sleep_reason = EL0_THREAD_RUNNABLE;
+        t->waiting_futex_uaddr = 0ULL;
+        t->waiting_futex_pa = 0ULL;
+        t->has_deadline = 0;
+        t->futex_woken = 1;
+        t->regs.regs[0] = 0ULL;
+        woken++;
+    }
+    return woken;
+}
+
+static int64_t sys_futex(el0_vm_t *vm, pt_regs_arm64_t *regs, uint64_t uaddr, int op,
+                         uint32_t val, uint64_t utimeout, uint64_t uaddr2, uint32_t val3,
+                         int *skip_ret_write) {
+    if ((uaddr & 3ULL) != 0ULL) {
+        return -EL0_EINVAL;
+    }
     int cmd = op & 0x7F;
+
     if (cmd == EL0_FUTEX_WAIT || cmd == EL0_FUTEX_WAIT_BITSET) {
+        uint32_t bitset = (cmd == EL0_FUTEX_WAIT_BITSET) ? val3 : 0xFFFFFFFFU;
+        if (bitset == 0U) {
+            return -EL0_EINVAL;
+        }
         uint32_t cur = 0;
         if (el0_copy_from_user(vm, &cur, uaddr, sizeof(cur)) < 0) {
             return -EL0_EFAULT;
@@ -2650,6 +3037,9 @@ static int64_t sys_futex(el0_vm_t *vm, uint64_t uaddr, int op, uint32_t val,
         if (cur != val) {
             return -EL0_EAGAIN;
         }
+
+        int has_tmo = 0;
+        uint64_t target_us = 0ULL;
         if (utimeout != 0ULL) {
             el0_timespec_t ts;
             if (el0_copy_from_user(vm, &ts, utimeout, sizeof(ts)) < 0) {
@@ -2658,33 +3048,114 @@ static int64_t sys_futex(el0_vm_t *vm, uint64_t uaddr, int op, uint32_t val,
             if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000LL) {
                 return -EL0_EINVAL;
             }
-            uint64_t us = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
-            if (us > 50000ULL) {
-                us = 50000ULL;
+            uint64_t now_us = el0_clock_now_us();
+            if (cmd == EL0_FUTEX_WAIT_BITSET) {
+                target_us = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
+            } else {
+                uint64_t rel_us = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
+                if (rel_us == 0ULL && ts.tv_nsec > 0) {
+                    rel_us = 1ULL;
+                }
+                target_us = now_us + rel_us;
             }
-            if (us > 0ULL) {
-                udelay(us);
+            if (target_us <= now_us) {
+                return -EL0_ETIMEDOUT;
+            }
+            has_tmo = 1;
+        }
+
+        if (vm_active_thread_count(vm) <= 1) {
+            if (!has_tmo) {
+                return -EL0_EAGAIN;
+            }
+            uint64_t now_us = el0_clock_now_us();
+            uint64_t wait_us = (target_us > now_us) ? (target_us - now_us) : 0ULL;
+            if (wait_us > 50000ULL) {
+                wait_us = 50000ULL;
+            }
+            if (wait_us > 0ULL) {
+                udelay(wait_us);
             }
             return -EL0_ETIMEDOUT;
         }
-        return -EL0_EAGAIN;
+
+        uint64_t pa = (uint64_t)vm_translate_user(vm, uaddr, 0);
+        el0_thread_t *t = vm_cur_thread(vm);
+        t->sleep_reason = EL0_THREAD_FUTEX_WAIT;
+        t->waiting_futex_uaddr = uaddr;
+        t->waiting_futex_pa = pa;
+        t->futex_bitset = bitset;
+        t->has_deadline = has_tmo;
+        t->wake_deadline_us = target_us;
+        t->futex_woken = 0;
+
+        *skip_ret_write = 1;
+        el0_schedule_block(vm, regs);
+        return 0;
     }
+
     if (cmd == EL0_FUTEX_WAKE || cmd == EL0_FUTEX_WAKE_BITSET) {
-        return 0;
+        uint32_t bitset = (cmd == EL0_FUTEX_WAKE_BITSET) ? val3 : 0xFFFFFFFFU;
+        if (bitset == 0U) {
+            return -EL0_EINVAL;
+        }
+        uint64_t pa = (uint64_t)vm_translate_user(vm, uaddr, 0);
+        if (pa == 0ULL) {
+            return -EL0_EFAULT;
+        }
+        int max_wake = (val > 0x7FFFFFFFU) ? 0x7FFFFFFF : (int)val;
+        return el0_futex_wake_locked(vm, uaddr, pa, max_wake, bitset);
     }
+
     if (cmd == EL0_FUTEX_REQUEUE || cmd == EL0_FUTEX_CMP_REQUEUE) {
-        return 0;
+        if ((uaddr2 & 3ULL) != 0ULL) {
+            return -EL0_EINVAL;
+        }
+        uint64_t pa1 = (uint64_t)vm_translate_user(vm, uaddr, 0);
+        uint64_t pa2 = (uint64_t)vm_translate_user(vm, uaddr2, 0);
+        if (pa1 == 0ULL || pa2 == 0ULL) {
+            return -EL0_EFAULT;
+        }
+        if (cmd == EL0_FUTEX_CMP_REQUEUE) {
+            uint32_t cur = 0;
+            if (el0_copy_from_user(vm, &cur, uaddr, sizeof(cur)) < 0) {
+                return -EL0_EFAULT;
+            }
+            if (cur != val3) {
+                return -EL0_EAGAIN;
+            }
+        }
+        int wake_max = (val > 0x7FFFFFFFU) ? 0x7FFFFFFF : (int)val;
+        int req_max = (utimeout > 0x7FFFFFFFULL) ? 0x7FFFFFFF : (int)(uint32_t)utimeout;
+        int woken = el0_futex_wake_locked(vm, uaddr, pa1, wake_max, 0xFFFFFFFFU);
+        int requeued = 0;
+        int cur_idx = vm->current_thread;
+        for (int off = 1; off <= EL0_MAX_THREADS && requeued < req_max; off++) {
+            int idx = (cur_idx + off) % EL0_MAX_THREADS;
+            el0_thread_t *t = &vm->threads[idx];
+            if (!t->used || t->exited || t->sleep_reason != EL0_THREAD_FUTEX_WAIT) {
+                continue;
+            }
+            if (t->waiting_futex_uaddr == uaddr || t->waiting_futex_pa == pa1) {
+                t->waiting_futex_uaddr = uaddr2;
+                t->waiting_futex_pa = pa2;
+                requeued++;
+            }
+        }
+        return woken + requeued;
     }
+
     return -EL0_ENOSYS;
 }
 
 static int64_t sys_prctl(el0_vm_t *vm, int option, uint64_t arg2) {
+    el0_thread_t *t = vm_cur_thread(vm);
     switch (option) {
         case EL0_PR_SET_NAME:
-            return (el0_copy_str_from_user(vm, vm->comm, arg2, sizeof(vm->comm)) < 0 &&
-                    vm->comm[0] == '\0') ? -EL0_EFAULT : 0;
+            return (el0_copy_str_from_user(vm, t->comm, arg2, sizeof(t->comm)) < 0 &&
+                    t->comm[0] == '\0') ? -EL0_EFAULT : 0;
         case EL0_PR_GET_NAME:
-            return el0_copy_to_user(vm, arg2, vm->comm, sizeof(vm->comm));
+            return el0_copy_to_user(vm, arg2, t->comm, sizeof(t->comm));
         case EL0_PR_GET_DUMPABLE:
         case EL0_PR_GET_NO_NEW_PRIVS:
             return 1;
@@ -2698,7 +3169,7 @@ static int64_t sys_prctl(el0_vm_t *vm, int option, uint64_t arg2) {
 }
 
 static int64_t sys_sched_getaffinity(el0_vm_t *vm, int pid, size_t cpusetsize, uint64_t umask) {
-    if (pid != 0 && pid != 1) {
+    if (pid != 0 && !vm_find_thread_by_tid(vm, pid)) {
         return -EL0_ESRCH;
     }
     if (cpusetsize == 0) {
@@ -2721,16 +3192,19 @@ static int64_t sys_sysinfo(el0_vm_t *vm, uint64_t uinfo) {
     size_t h_total = 0, h_used = 0, h_free = 0;
     heap_get_stats(&h_total, &h_used, &h_free);
     const rpi4_hdmi_info_t *hi = hdmi_get_info();
-    si.totalram = (hi && hi->arm_mem_size > 0U) ? (uint64_t)hi->arm_mem_size : (512ULL * 1024ULL * 1024ULL);
+    const fdt_info_t *fi = fdt_get_info();
+    si.totalram = (hi && hi->arm_mem_size > 0U) ? (uint64_t)hi->arm_mem_size :
+                  ((fi && fi->has_mem && fi->mem_size > 0ULL) ? fi->mem_size : (512ULL * 1024ULL * 1024ULL));
     si.freeram  = (h_free > 0) ? (uint64_t)h_free : (256ULL * 1024ULL * 1024ULL);
-    si.procs    = 1;
+    si.procs    = (uint16_t)vm_active_thread_count(vm);
     si.mem_unit = 1;
     return el0_copy_to_user(vm, uinfo, &si, sizeof(si));
 }
 
 static int64_t sys_sigaltstack(el0_vm_t *vm, uint64_t uss, uint64_t uold_ss) {
+    el0_thread_t *t = vm_cur_thread(vm);
     if (uold_ss != 0ULL) {
-        if (el0_copy_to_user(vm, uold_ss, &vm->sig_stack, sizeof(vm->sig_stack)) < 0) {
+        if (el0_copy_to_user(vm, uold_ss, &t->sig_stack, sizeof(t->sig_stack)) < 0) {
             return -EL0_EFAULT;
         }
     }
@@ -2742,13 +3216,16 @@ static int64_t sys_sigaltstack(el0_vm_t *vm, uint64_t uss, uint64_t uold_ss) {
         if ((next.ss_flags & ~(EL0_SS_DISABLE | EL0_SS_ONSTACK)) != 0) {
             return -EL0_EINVAL;
         }
-        vm->sig_stack = next;
+        t->sig_stack = next;
     }
     return 0;
 }
 
-static int64_t sys_signal_send(int pid, int tid, int sig) {
-    if ((pid != 0 && pid != 1) || (tid != 0 && tid != 1)) {
+static int64_t sys_signal_send(el0_vm_t *vm, int pid, int tid, int sig) {
+    if (pid != -1 && pid != 0 && pid != 1) {
+        return -EL0_ESRCH;
+    }
+    if (tid != 0 && !vm_find_thread_by_tid(vm, tid)) {
         return -EL0_ESRCH;
     }
     if (sig == 0) {
@@ -2820,6 +3297,10 @@ static uint32_t fd_poll_ready(el0_vm_t *vm, int fd) {
             if (ef && ef->val < ~0ULL - 1ULL) ev |= EL0_POLLOUT;
             return ev;
         }
+        case EL0_FD_GFX: {
+            el0_gfx_fd_t *gh = (el0_gfx_fd_t *)vm->fds[fd].priv;
+            return gh ? arm64_gfx_win_poll_mask(gh->win_id) : EL0_POLLERR;
+        }
         case EL0_FD_SOCKET: {
             el0_socket_t *sk = (el0_socket_t *)vm->fds[fd].priv;
             if (!sk) return 0U;
@@ -2882,6 +3363,10 @@ static int64_t sys_ppoll(el0_vm_t *vm, uint64_t ufds, uint64_t nfds, uint64_t ut
         return -EL0_EFAULT;
     }
 
+    if (arm64_gfx_has_active_windows()) {
+        arm64_gfx_pump_compositor(0);
+    }
+
     int ready = 0;
     for (uint64_t i = 0; i < nfds; i++) {
         if (pfds[i].fd < 0) {
@@ -2905,11 +3390,18 @@ static int64_t sys_ppoll(el0_vm_t *vm, uint64_t ufds, uint64_t nfds, uint64_t ut
             return -EL0_EINVAL;
         }
         uint64_t us = (uint64_t)tmo.tv_sec * 1000000ULL + (uint64_t)tmo.tv_nsec / 1000ULL;
-        if (us > 20000ULL) us = 20000ULL;
+        if (vm_has_other_runnable(vm)) {
+            us = 0ULL;
+        } else if (us > 20000ULL) {
+            us = 20000ULL;
+        }
         if (us > 0ULL) {
             uint64_t deadline = timer_uptime_us() + us;
             while (ready == 0 && timer_uptime_us() < deadline) {
                 arm64_net_coop_poll();
+                if (arm64_gfx_has_active_windows()) {
+                    arm64_gfx_pump_compositor(0);
+                }
                 for (uint64_t i = 0; i < nfds; i++) {
                     if (pfds[i].fd < 0) continue;
                     uint32_t r = fd_poll_ready(vm, pfds[i].fd);
@@ -3009,6 +3501,10 @@ static int64_t sys_epoll_pwait(el0_vm_t *vm, int epfd, uint64_t uevents, int max
     int cap = (maxevents > EL0_EPOLL_MAX_EV) ? EL0_EPOLL_MAX_EV : maxevents;
     int count = 0;
 
+    if (arm64_gfx_has_active_windows()) {
+        arm64_gfx_pump_compositor(0);
+    }
+
     for (int i = 0; i < EL0_EPOLL_MAX_EV && count < cap; i++) {
         if (!ep->entries[i].used) continue;
         uint32_t r = fd_poll_ready(vm, ep->entries[i].fd);
@@ -3022,9 +3518,28 @@ static int64_t sys_epoll_pwait(el0_vm_t *vm, int epfd, uint64_t uevents, int max
         }
     }
 
-    if (count == 0 && timeout > 0) {
+    if (count == 0 && timeout > 0 && !vm_has_other_runnable(vm)) {
         uint32_t ms = (timeout > 20) ? 20U : (uint32_t)timeout;
-        msleep(ms);
+        uint64_t deadline = timer_uptime_ms() + (uint64_t)ms;
+        while (count == 0 && timer_uptime_ms() < deadline) {
+            arm64_net_coop_poll();
+            if (arm64_gfx_has_active_windows()) {
+                arm64_gfx_pump_compositor(0);
+            }
+            for (int i = 0; i < EL0_EPOLL_MAX_EV && count < cap; i++) {
+                if (!ep->entries[i].used) continue;
+                uint32_t r = fd_poll_ready(vm, ep->entries[i].fd);
+                uint32_t mask = ep->entries[i].events | EL0_POLLERR | EL0_POLLHUP;
+                uint32_t ev = r & mask;
+                if (ev != 0U) {
+                    out[count].events = ev;
+                    out[count]._pad   = 0U;
+                    out[count].data   = ep->entries[i].data;
+                    count++;
+                }
+            }
+            if (count == 0) msleep(1);
+        }
     }
     if (count > 0 && el0_copy_to_user(vm, uevents, out, (size_t)count * sizeof(el0_epoll_event_t)) < 0) {
         return -EL0_EFAULT;
@@ -3527,16 +4042,94 @@ static int64_t sys_sendmsg_recvmsg(el0_vm_t *vm, int fd, uint64_t umsg, int is_s
         : sys_readv(vm, fd, msg.msg_iov, (int)msg.msg_iovlen);
 }
 
-static int64_t sys_clone(el0_vm_t *vm, uint64_t flags, uint64_t stack,
+static int64_t sys_clone(el0_vm_t *vm, pt_regs_arm64_t *regs,
+                         uint64_t flags, uint64_t stack,
                          uint64_t parent_tid, uint64_t tls, uint64_t child_tid) {
-    (void)vm;
-    (void)flags;
-    (void)stack;
-    (void)parent_tid;
-    (void)tls;
-    (void)child_tid;
-    /* Single-context EL0 runtime: refuse clone/CLONE_THREAD cleanly with -ENOSYS */
-    return -EL0_ENOSYS;
+    if ((flags & EL0_CLONE_THREAD) == 0ULL) {
+        return -EL0_ENOSYS;
+    }
+    if ((flags & EL0_CLONE_VM) == 0ULL) {
+        return -EL0_EINVAL;
+    }
+
+    int free_idx = -1;
+    for (int i = 0; i < EL0_MAX_THREADS; i++) {
+        if (!vm->threads[i].used || vm->threads[i].exited) {
+            free_idx = i;
+            break;
+        }
+    }
+    if (free_idx < 0) {
+        return -EL0_EAGAIN;
+    }
+
+    int tid = vm->next_tid++;
+    if (vm->next_tid <= 1) {
+        vm->next_tid = 2;
+    }
+
+    el0_thread_t *parent = vm_cur_thread(vm);
+    el0_thread_t *child  = &vm->threads[free_idx];
+    kmemset(child, 0, sizeof(*child));
+
+    child->used            = 1;
+    child->exited          = 0;
+    child->tid             = tid;
+    child->sleep_reason    = EL0_THREAD_RUNNABLE;
+    child->regs            = *regs;
+    kmemcpy(child->qregs, (const void *)(regs + 1), sizeof(child->qregs));
+    child->regs.regs[0]    = 0ULL;
+    if (stack != 0ULL) {
+        child->regs.sp_el0 = stack;
+    }
+    child->tpidr_el0       = (flags & EL0_CLONE_SETTLS) ? tls : regs->tpidr_el0;
+    child->regs.tpidr_el0  = child->tpidr_el0;
+    child->clear_child_tid = (flags & EL0_CLONE_CHILD_CLEARTID) ? child_tid : 0ULL;
+    child->sig_stack       = parent->sig_stack;
+    kstrncpy_safe(child->comm, parent->comm, sizeof(child->comm));
+
+    int32_t tid32 = (int32_t)tid;
+    if ((flags & EL0_CLONE_PARENT_SETTID) && parent_tid != 0ULL) {
+        if (el0_copy_to_user(vm, parent_tid, &tid32, sizeof(tid32)) < 0) {
+            kmemset(child, 0, sizeof(*child));
+            return -EL0_EFAULT;
+        }
+    }
+    if ((flags & EL0_CLONE_CHILD_SETTID) && child_tid != 0ULL) {
+        if (el0_copy_to_user(vm, child_tid, &tid32, sizeof(tid32)) < 0) {
+            kmemset(child, 0, sizeof(*child));
+            return -EL0_EFAULT;
+        }
+    }
+
+    return (int64_t)tid;
+}
+
+static void sys_exit_thread(el0_vm_t *vm, pt_regs_arm64_t *regs, int status) {
+    el0_thread_t *cur = vm_cur_thread(vm);
+
+    if (cur->clear_child_tid != 0ULL) {
+        uint64_t ctid_va = cur->clear_child_tid;
+        uint32_t zero = 0U;
+        if (el0_copy_to_user(vm, ctid_va, &zero, sizeof(zero)) == 0) {
+            uint64_t pa = (uint64_t)vm_translate_user(vm, ctid_va, 0);
+            el0_futex_wake_locked(vm, ctid_va, pa, 1, 0xFFFFFFFFU);
+        }
+        cur->clear_child_tid = 0ULL;
+    }
+
+    cur->exited = 1;
+    cur->used = 0;
+    cur->sleep_reason = EL0_THREAD_RUNNABLE;
+    cur->waiting_futex_uaddr = 0ULL;
+    cur->waiting_futex_pa = 0ULL;
+    cur->has_deadline = 0;
+
+    if (vm_active_thread_count(vm) <= 0) {
+        arm64_exit_el0(status);
+    }
+
+    el0_schedule_block(vm, regs);
 }
 
 static int64_t sys_getrandom(el0_vm_t *vm, uint64_t ubuf, size_t len, unsigned int flags) {
@@ -3578,7 +4171,191 @@ static int64_t sys_ioctl(el0_vm_t *vm, int fd, uint64_t req, uint64_t arg) {
     return -EL0_ENOTTY;
 }
 
-/* --- EL0 Synchronous Exception & Syscall Trap Dispatcher --- */
+static int64_t sys_arctian_gfx_create(el0_vm_t *vm, uint64_t utitle,
+                                      uint32_t w, uint32_t h, uint32_t flags) {
+    char title[64];
+    if (!utitle || el0_copy_str_from_user(vm, title, utitle, sizeof(title)) < 0 || !title[0]) {
+        kstrncpy_safe(title, "Arctian Ring-3", sizeof(title));
+    }
+    int fd = alloc_fd_from(vm, 3);
+    if (fd < 0) return fd;
+
+    el0_gfx_fd_t *gh = (el0_gfx_fd_t *)kcalloc(1, sizeof(el0_gfx_fd_t));
+    if (!gh) return -EL0_ENOMEM;
+
+    int wid = arm64_gfx_win_create(title, w, h, flags);
+    if (wid < 0) {
+        kfree(gh);
+        return wid;
+    }
+
+    gh->refs   = 1;
+    gh->win_id = wid;
+    vm->fds[fd].kind     = EL0_FD_GFX;
+    vm->fds[fd].flags    = EL0_O_RDWR;
+    vm->fds[fd].fd_flags = 0;
+    vm->fds[fd].priv     = gh;
+    return fd;
+}
+
+static el0_gfx_fd_t *get_gfx_fd(el0_vm_t *vm, int fd) {
+    if (fd < 0 || fd >= EL0_MAX_FDS || vm->fds[fd].kind != EL0_FD_GFX || !vm->fds[fd].priv) {
+        return NULL;
+    }
+    return (el0_gfx_fd_t *)vm->fds[fd].priv;
+}
+
+static int64_t sys_arctian_gfx_present(el0_vm_t *vm, int fd, int32_t x, int32_t y,
+                                       int32_t w, int32_t h) {
+    el0_gfx_fd_t *gh = get_gfx_fd(vm, fd);
+    if (!gh) return -EL0_EBADF;
+    return arm64_gfx_win_present(gh->win_id, x, y, w, h);
+}
+
+static int64_t sys_arctian_gfx_poll(el0_vm_t *vm, int fd, uint64_t uev, int timeout_ms) {
+    el0_gfx_fd_t *gh = get_gfx_fd(vm, fd);
+    if (!gh) return -EL0_EBADF;
+    arctian_gfx_event_t ev;
+    kmemset(&ev, 0, sizeof(ev));
+    int rc = arm64_gfx_win_poll(gh->win_id, &ev, timeout_ms);
+    if (rc <= 0) return rc;
+    if (!uev || el0_copy_to_user(vm, uev, &ev, sizeof(ev)) < 0) {
+        return -EL0_EFAULT;
+    }
+    return 1;
+}
+
+static int64_t sys_arctian_gfx_resize(el0_vm_t *vm, int fd, uint32_t w, uint32_t h) {
+    el0_gfx_fd_t *gh = get_gfx_fd(vm, fd);
+    if (!gh) return -EL0_EBADF;
+    return arm64_gfx_win_resize(gh->win_id, w, h);
+}
+
+static int64_t sys_arctian_gfx_destroy(el0_vm_t *vm, int fd) {
+    if (!get_gfx_fd(vm, fd)) return -EL0_EBADF;
+    return sys_close(vm, fd);
+}
+
+static int64_t sys_arctian_gfx_set_flags(el0_vm_t *vm, int fd, uint32_t flags) {
+    el0_gfx_fd_t *gh = get_gfx_fd(vm, fd);
+    if (!gh) return -EL0_EBADF;
+    return arm64_gfx_win_set_flags(gh->win_id, flags);
+}
+
+static int64_t sys_arctian_shm_create(el0_vm_t *vm, uint64_t size) {
+    int fd = alloc_fd_from(vm, 3);
+    if (fd < 0) return fd;
+
+    arm64_vfs_ensure_dir("/tmp");
+    char mpath[128];
+    uint32_t id = vm->next_memfd_id++;
+    const char *pfx = "/tmp/.shm_";
+    size_t pos = 0;
+    while (pfx[pos]) {
+        mpath[pos] = pfx[pos];
+        pos++;
+    }
+    char digits[16];
+    int dlen = 0;
+    uint32_t tmp = id;
+    do {
+        digits[dlen++] = (char)('0' + (tmp % 10U));
+        tmp /= 10U;
+    } while (tmp > 0U && dlen < (int)sizeof(digits));
+    while (dlen > 0) {
+        mpath[pos++] = digits[--dlen];
+    }
+    mpath[pos] = '\0';
+
+    char norm[128];
+    int rc = arm64_vfs_open_file(mpath, EL0_O_CREAT | EL0_O_RDWR | EL0_O_TRUNC, norm, sizeof(norm));
+    if (rc < 0) return rc;
+
+    if (size > 0ULL) {
+        if (size > 0x10000000ULL) {
+            arm64_vfs_unlink(norm, 0);
+            return -EL0_ENOMEM;
+        }
+        int trc = arm64_vfs_truncate(norm, (uint32_t)size);
+        if (trc < 0) {
+            arm64_vfs_unlink(norm, 0);
+            return trc;
+        }
+    }
+
+    el0_memfd_t *mf = (el0_memfd_t *)kcalloc(1, sizeof(el0_memfd_t));
+    if (!mf) {
+        arm64_vfs_unlink(norm, 0);
+        return -EL0_ENOMEM;
+    }
+    mf->refs  = 1;
+    mf->seals = 1U;
+    kstrncpy_safe(mf->path, norm, sizeof(mf->path));
+
+    vm->fds[fd].kind     = EL0_FD_MEMFD;
+    vm->fds[fd].flags    = EL0_O_RDWR;
+    vm->fds[fd].fd_flags = 0;
+    vm->fds[fd].offset   = 0;
+    kstrncpy_safe(vm->fds[fd].path, norm, sizeof(vm->fds[fd].path));
+    vm->fds[fd].priv     = mf;
+    return fd;
+}
+
+static int64_t sys_arctian_clip_get(el0_vm_t *vm, uint64_t ubuf, uint64_t cap) {
+    if (cap == 0ULL) {
+        return (int64_t)arm64_gfx_clip_get(NULL, 0U);
+    }
+    if (!ubuf) return -EL0_EFAULT;
+    char *tmp = (char *)kmalloc(4096);
+    if (!tmp) return -EL0_ENOMEM;
+    uint32_t req_cap = (cap > 4096ULL) ? 4096U : (uint32_t)cap;
+    int n = arm64_gfx_clip_get(tmp, req_cap);
+    int64_t ret = n;
+    if (n >= 0) {
+        if (el0_copy_to_user(vm, ubuf, tmp, (size_t)n + 1U) < 0) {
+            ret = -EL0_EFAULT;
+        }
+    }
+    kfree(tmp);
+    return ret;
+}
+
+static int64_t sys_arctian_clip_set(el0_vm_t *vm, uint64_t ustr, uint64_t len) {
+    if (len > 0ULL && !ustr) return -EL0_EFAULT;
+    uint32_t req = (len >= 4096ULL) ? 4095U : (uint32_t)len;
+    char *tmp = (char *)kmalloc(4096);
+    if (!tmp) return -EL0_ENOMEM;
+    if (req > 0U && el0_copy_from_user(vm, tmp, ustr, req) < 0) {
+        kfree(tmp);
+        return -EL0_EFAULT;
+    }
+    tmp[req] = '\0';
+    arm64_gfx_clip_set(tmp, req, NULL);
+    kfree(tmp);
+    return 0;
+}
+
+/* --- EL0 IRQ Preemption & Synchronous Syscall Trap Dispatchers --- */
+
+void arm64_el0_irq_handler(pt_regs_arm64_t *regs) {
+    uint32_t iar = gic_read_iar();
+    uint32_t irq = iar & 0x3FFU;
+    if (irq < 1020U) {
+        if (irq == 30U || irq == 27U) {
+            el0_timer_rearm();
+            gic_eoi(iar);
+            el0_vm_t *vm = g_current_vm;
+            if (vm) {
+                el0_wake_expired_threads(vm, el0_clock_now_us());
+                el0_schedule_preempt(vm, regs);
+            } else {
+                el0_timer_stop();
+            }
+            return;
+        }
+        gic_eoi(iar);
+    }
+}
 
 void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
     uint64_t esr = 0, far = 0;
@@ -3606,6 +4383,7 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
     uint64_t a4 = regs->regs[4];
     uint64_t a5 = regs->regs[5];
 
+    int skip_ret_write = 0;
     int64_t ret = -EL0_ENOSYS;
     switch (nr) {
         /* FS / Paths */
@@ -3708,7 +4486,7 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
             ret = sys_munmap(vm, a0, a1);
             break;
         case NR_clone:
-            ret = sys_clone(vm, a0, a1, a2, a3, a4);
+            ret = sys_clone(vm, regs, a0, a1, a2, a3, a4);
             break;
         case NR_mprotect:
             ret = sys_mprotect(vm, a0, a1, (int)a2);
@@ -3719,13 +4497,18 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
 
         /* Process / TLS / Sync */
         case NR_exit:
+            sys_exit_thread(vm, regs, (int)(int32_t)a0);
+            skip_ret_write = 1;
+            break;
         case NR_exit_group:
             arm64_exit_el0((int)(int32_t)a0);
             break;
         case NR_getpid:
         case NR_getppid:
-        case NR_gettid:
             ret = 1;
+            break;
+        case NR_gettid:
+            ret = vm_cur_thread(vm)->tid;
             break;
         case NR_getuid:
         case NR_geteuid:
@@ -3745,10 +4528,12 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
             }
             break;
         }
-        case NR_set_tid_address:
-            vm->clear_child_tid = a0;
-            ret = 1;
+        case NR_set_tid_address: {
+            el0_thread_t *cur = vm_cur_thread(vm);
+            cur->clear_child_tid = a0;
+            ret = cur->tid;
             break;
+        }
         case NR_prctl:
             ret = sys_prctl(vm, (int)a0, a1);
             break;
@@ -3756,26 +4541,37 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
             if (a1 != 24ULL) {
                 ret = -EL0_EINVAL;
             } else {
-                vm->robust_list_head = a0;
-                vm->robust_list_len  = a1;
+                el0_thread_t *cur = vm_cur_thread(vm);
+                cur->robust_list_head = a0;
+                cur->robust_list_len  = a1;
                 ret = 0;
             }
             break;
-        case NR_get_robust_list:
-            if ((int)a0 != 0 && (int)a0 != 1) {
+        case NR_get_robust_list: {
+            int tid_arg = (int)a0;
+            el0_thread_t *target = (tid_arg == 0) ? vm_cur_thread(vm)
+                                                  : vm_find_thread_by_tid(vm, tid_arg);
+            if (!target) {
                 ret = -EL0_ESRCH;
-            } else if ((a1 && el0_copy_to_user(vm, a1, &vm->robust_list_head, sizeof(uint64_t)) < 0) ||
-                       (a2 && el0_copy_to_user(vm, a2, &vm->robust_list_len, sizeof(uint64_t)) < 0)) {
+            } else if ((a1 && el0_copy_to_user(vm, a1, &target->robust_list_head, sizeof(uint64_t)) < 0) ||
+                       (a2 && el0_copy_to_user(vm, a2, &target->robust_list_len, sizeof(uint64_t)) < 0)) {
                 ret = -EL0_EFAULT;
             } else {
                 ret = 0;
             }
             break;
+        }
         case NR_rseq:
             ret = -EL0_ENOSYS;
             break;
         case NR_sched_getaffinity:
             ret = sys_sched_getaffinity(vm, (int)a0, (size_t)a1, a2);
+            break;
+        case NR_sched_yield:
+            regs->regs[0] = 0ULL;
+            el0_wake_expired_threads(vm, el0_clock_now_us());
+            el0_schedule_preempt(vm, regs);
+            skip_ret_write = 1;
             break;
         case NR_sysinfo:
             ret = sys_sysinfo(vm, a0);
@@ -3790,25 +4586,25 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
             ret = sys_clock_getres(vm, (int)a0, a1);
             break;
         case NR_nanosleep:
-            ret = sys_nanosleep(vm, a0, a1);
+            ret = sys_nanosleep_thr(vm, regs, a0, a1, 0, &skip_ret_write);
             break;
         case NR_clock_nanosleep:
-            ret = sys_nanosleep(vm, a2, a3);
+            ret = sys_nanosleep_thr(vm, regs, a2, a3, (int)a1, &skip_ret_write);
             break;
         case NR_futex:
-            ret = sys_futex(vm, a0, (int)a1, (uint32_t)a2, a3, a4, (uint32_t)a5);
+            ret = sys_futex(vm, regs, a0, (int)a1, (uint32_t)a2, a3, a4, (uint32_t)a5, &skip_ret_write);
             break;
         case NR_sigaltstack:
             ret = sys_sigaltstack(vm, a0, a1);
             break;
         case NR_kill:
-            ret = sys_signal_send((int)a0, 1, (int)a1);
+            ret = sys_signal_send(vm, (int)a0, 0, (int)a1);
             break;
         case NR_tkill:
-            ret = sys_signal_send(1, (int)a0, (int)a1);
+            ret = sys_signal_send(vm, 1, (int)a0, (int)a1);
             break;
         case NR_tgkill:
-            ret = sys_signal_send((int)a0, (int)a1, (int)a2);
+            ret = sys_signal_send(vm, (int)a0, (int)a1, (int)a2);
             break;
         case NR_rt_sigaction:
         case NR_rt_sigprocmask:
@@ -3831,6 +4627,11 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
         /* Polling / Event / Sockets */
         case NR_ppoll:
             ret = sys_ppoll(vm, a0, a1, a2);
+            if (ret == 0 && vm_has_other_runnable(vm)) {
+                regs->regs[0] = 0ULL;
+                el0_schedule_preempt(vm, regs);
+                skip_ret_write = 1;
+            }
             break;
         case NR_eventfd2:
             ret = sys_eventfd2(vm, (unsigned int)a0, (int)a1);
@@ -3844,6 +4645,11 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
         case NR_epoll_pwait:
         case NR_epoll_pwait2:
             ret = sys_epoll_pwait(vm, (int)a0, a1, (int)a2, (int)a3);
+            if (ret == 0 && vm_has_other_runnable(vm)) {
+                regs->regs[0] = 0ULL;
+                el0_schedule_preempt(vm, regs);
+                skip_ret_write = 1;
+            }
             break;
         case NR_socket:
             ret = sys_socket(vm, (int)a0, (int)a1, (int)a2);
@@ -3902,12 +4708,44 @@ void arm64_el0_sync_handler(pt_regs_arm64_t *regs) {
             ret = sys_sendmsg_recvmsg(vm, (int)a0, a1, 0);
             break;
 
+        /* Arctian Ring-3 Graphics, Input & Clipboard Bridge (500..508) */
+        case NR_arctian_gfx_create:
+            ret = sys_arctian_gfx_create(vm, a0, (uint32_t)a1, (uint32_t)a2, (uint32_t)a3);
+            break;
+        case NR_arctian_gfx_present:
+            ret = sys_arctian_gfx_present(vm, (int)a0, (int32_t)a1, (int32_t)a2,
+                                          (int32_t)a3, (int32_t)a4);
+            break;
+        case NR_arctian_gfx_poll:
+            ret = sys_arctian_gfx_poll(vm, (int)a0, a1, (int)a2);
+            break;
+        case NR_arctian_gfx_resize:
+            ret = sys_arctian_gfx_resize(vm, (int)a0, (uint32_t)a1, (uint32_t)a2);
+            break;
+        case NR_arctian_gfx_destroy:
+            ret = sys_arctian_gfx_destroy(vm, (int)a0);
+            break;
+        case NR_arctian_shm_create:
+            ret = sys_arctian_shm_create(vm, a0);
+            break;
+        case NR_arctian_clip_get:
+            ret = sys_arctian_clip_get(vm, a0, a1);
+            break;
+        case NR_arctian_clip_set:
+            ret = sys_arctian_clip_set(vm, a0, a1);
+            break;
+        case NR_arctian_gfx_set_flags:
+            ret = sys_arctian_gfx_set_flags(vm, (int)a0, (uint32_t)a1);
+            break;
+
         default:
             ret = -EL0_ENOSYS;
             break;
     }
 
-    regs->regs[0] = (uint64_t)ret;
+    if (!skip_ret_write) {
+        regs->regs[0] = (uint64_t)ret;
+    }
 }
 
 /* --- ELF64 Loader & Initial Linux AArch64 Stack Setup --- */
@@ -4320,7 +5158,9 @@ int arm64_elf64_load_and_run(const void *elf_data, uint64_t elf_size, const char
     }
 
     g_current_vm = vm;
+    el0_timer_start();
     int status = arm64_enter_el0(run_entry, sp, (uint64_t)(uintptr_t)vm->l1);
+    el0_timer_stop();
     g_current_vm = NULL;
 
     vm_destroy(vm);

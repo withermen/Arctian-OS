@@ -13,7 +13,8 @@ typedef enum {
     BOARD_RPI3 = 1,
     BOARD_RPI5 = 2,
     BOARD_QEMU_VIRT = 3,
-    BOARD_GENERIC_ARM64 = 4
+    BOARD_GENERIC_ARM64 = 4,
+    BOARD_MOBILE_ARM64 = 5
 } arm64_board_id_t;
 
 typedef struct {
@@ -52,6 +53,14 @@ typedef struct {
 
     uint64_t         periph_base;
     uint64_t         mbox_base;
+
+    int              has_simplefb;
+    uint64_t         fb_base;
+    uint64_t         fb_size;
+    uint32_t         fb_width;
+    uint32_t         fb_height;
+    uint32_t         fb_stride;
+    char             fb_format[16];
 } fdt_info_t;
 
 int fdt_init(uint64_t dtb_ptr);

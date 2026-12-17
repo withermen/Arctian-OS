@@ -1,4 +1,5 @@
 #include "dsk.h"
+#include "mobile_shell.h"
 
 static char s_clip[4096];
 
@@ -272,6 +273,7 @@ void lock_hide_desktop(int hide) {
         else if (!(g_start_menu && objs[i] == g_start_menu)) lv_obj_remove_flag(objs[i], LV_OBJ_FLAG_HIDDEN);
     }
     tb_topbar_set_locked(hide);
+    mobile_shell_set_locked(hide);
 }
 
 

@@ -1191,7 +1191,7 @@ void disk_unlock_run(asi_t *asi) {
         }
 #ifdef __x86_64__
         asm volatile("hlt");
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__arm__)
         if (A && A->time && A->time->sleep_ms) A->time->sleep_ms(1);
         else __asm__ volatile("yield");
 #endif
@@ -1282,7 +1282,7 @@ void lock_screen_run(asi_t *asi) {
             }
 #ifdef __x86_64__
             asm volatile("hlt");
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__arm__)
             if (A && A->time && A->time->sleep_ms) A->time->sleep_ms(1);
             else __asm__ volatile("yield");
 #endif

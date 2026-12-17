@@ -19,6 +19,11 @@ typedef struct {
     uint32_t reg_len;
     uint32_t ranges_off;
     uint32_t ranges_len;
+    uint32_t fb_width;
+    uint32_t fb_height;
+    uint32_t fb_stride;
+    uint32_t fb_format_off;
+    uint32_t fb_format_len;
     int      has_ranges;
     int      disabled;
     int      is_memory_type;
@@ -64,6 +69,16 @@ static const arm64_board_defaults_t g_board_table[] = {
         .uart0_base   = 0x09000000ULL,
         .gicd_base    = 0x08000000ULL,
         .gicc_base    = 0x08010000ULL,
+        .mbox_base    = 0x00000000ULL
+    },
+    {
+        .board        = BOARD_MOBILE_ARM64,
+        .board_name   = "mobile-arm64",
+        .display_name = "Arctian Mobile (ARM64)",
+        .periph_base  = 0x00000000ULL,
+        .uart0_base   = 0x00000000ULL,
+        .gicd_base    = 0x00000000ULL,
+        .gicc_base    = 0x00000000ULL,
         .mbox_base    = 0x00000000ULL
     },
     {
@@ -210,6 +225,14 @@ arm64_board_id_t fdt_classify_board(const char *compat, size_t len) {
     if (fdt_strlist_match(compat, len, "linux,dummy-virt", 0)) {
         return BOARD_QEMU_VIRT;
     }
+    if (fdt_strlist_match(compat, len, "qcom,", 1) ||
+        fdt_strlist_match(compat, len, "mediatek,", 1) ||
+        fdt_strlist_match(compat, len, "samsung,", 1) ||
+        fdt_strlist_match(compat, len, "exynos", 1) ||
+        fdt_strlist_match(compat, len, "sprd,", 1) ||
+        fdt_strlist_match(compat, len, "google,", 1)) {
+        return BOARD_MOBILE_ARM64;
+    }
     return BOARD_GENERIC_ARM64;
 }
 
@@ -314,6 +337,30 @@ static void fdt_finalize_node(const uint8_t *blob, fdt_node_state_t *stack, int 
             g_fdt.gicc_base = fdt_translate_addr(blob, stack, idx - 1, gicc_raw);
         }
         g_fdt.has_gic = 1;
+        return;
+    }
+
+    /* simple-framebuffer node (typically /chosen/framebuffer@...) */
+    if (!g_fdt.has_simplefb &&
+        fdt_strlist_match(compat, n->compat_len, "simple-framebuffer", 0)) {
+        uint64_t fb_raw = fdt_read_cells(reg, ac);
+        uint64_t fb_sz  = (sc > 0U) ? fdt_read_cells(reg + ac * 4U, sc) : 0ULL;
+        uint64_t fb_pa  = fdt_translate_addr(blob, stack, idx - 1, fb_raw);
+        if (fb_pa != 0ULL && n->fb_width > 0U && n->fb_height > 0U) {
+            g_fdt.fb_base   = fb_pa;
+            g_fdt.fb_size   = fb_sz;
+            g_fdt.fb_width  = n->fb_width;
+            g_fdt.fb_height = n->fb_height;
+            g_fdt.fb_stride = (n->fb_stride > 0U) ? n->fb_stride : (n->fb_width * 4U);
+            if (n->fb_format_len > 0U) {
+                fdt_copy_str(g_fdt.fb_format, sizeof(g_fdt.fb_format),
+                             blob + n->fb_format_off, n->fb_format_len);
+            }
+            if (g_fdt.fb_size == 0ULL) {
+                g_fdt.fb_size = (uint64_t)g_fdt.fb_stride * (uint64_t)g_fdt.fb_height;
+            }
+            g_fdt.has_simplefb = 1;
+        }
     }
 }
 
@@ -512,6 +559,15 @@ static int fdt_parse_blob(uint64_t dtb_ptr) {
                 if (fdt_prop_streq(pval, plen, "memory")) {
                     n->is_memory_type = 1;
                 }
+            } else if (kstrcmp(pname, "width") == 0 && plen == 4U) {
+                n->fb_width = fdt_be32(pval);
+            } else if (kstrcmp(pname, "height") == 0 && plen == 4U) {
+                n->fb_height = fdt_be32(pval);
+            } else if (kstrcmp(pname, "stride") == 0 && plen == 4U) {
+                n->fb_stride = fdt_be32(pval);
+            } else if (kstrcmp(pname, "format") == 0) {
+                n->fb_format_off = pval_off;
+                n->fb_format_len = plen;
             }
         } else if (tok == FDT_NOP) {
             continue;

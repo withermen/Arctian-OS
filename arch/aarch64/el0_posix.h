@@ -64,6 +64,7 @@ _Static_assert(offsetof(pt_regs_arm64_t, tpidr_el0) == 272, "tpidr_el0 offset mi
 #define NR_clock_getres      114
 #define NR_clock_nanosleep   115
 #define NR_sched_getaffinity 123
+#define NR_sched_yield       124
 #define NR_kill              129
 #define NR_tkill             130
 #define NR_tgkill            131
@@ -112,6 +113,17 @@ _Static_assert(offsetof(pt_regs_arm64_t, tpidr_el0) == 272, "tpidr_el0 offset mi
 #define NR_faccessat2        439
 #define NR_epoll_pwait2      441
 
+/* Arctian Ring-3 Graphics, Input & Clipboard Bridge syscalls (500..508) */
+#define NR_arctian_gfx_create    500
+#define NR_arctian_gfx_present   501
+#define NR_arctian_gfx_poll      502
+#define NR_arctian_gfx_resize    503
+#define NR_arctian_gfx_destroy   504
+#define NR_arctian_shm_create    505
+#define NR_arctian_clip_get      506
+#define NR_arctian_clip_set      507
+#define NR_arctian_gfx_set_flags 508
+
 /* POSIX / Linux errno values */
 #define EL0_EPERM        1
 #define EL0_ENOENT       2
@@ -124,6 +136,7 @@ _Static_assert(offsetof(pt_regs_arm64_t, tpidr_el0) == 272, "tpidr_el0 offset mi
 #define EL0_ENOMEM       12
 #define EL0_EACCES       13
 #define EL0_EFAULT       14
+#define EL0_EBUSY        16
 #define EL0_EEXIST       17
 #define EL0_ENOTDIR      20
 #define EL0_EISDIR       21
@@ -159,8 +172,19 @@ _Static_assert(offsetof(pt_regs_arm64_t, tpidr_el0) == 272, "tpidr_el0 offset mi
 #define EL0_IPPROTO_TCP     6
 #define EL0_IPPROTO_UDP     17
 #define EL0_MSG_DONTWAIT    0x40
-#define EL0_CLONE_VM        0x00000100ULL
-#define EL0_CLONE_THREAD    0x00010000ULL
+#define EL0_MAX_THREADS          64
+#define EL0_CLONE_VM             0x00000100ULL
+#define EL0_CLONE_FS             0x00000200ULL
+#define EL0_CLONE_FILES          0x00000400ULL
+#define EL0_CLONE_SIGHAND        0x00000800ULL
+#define EL0_CLONE_PARENT         0x00008000ULL
+#define EL0_CLONE_THREAD         0x00010000ULL
+#define EL0_CLONE_SYSVSEM        0x00040000ULL
+#define EL0_CLONE_SETTLS         0x00080000ULL
+#define EL0_CLONE_PARENT_SETTID  0x00100000ULL
+#define EL0_CLONE_CHILD_CLEARTID 0x00200000ULL
+#define EL0_CLONE_DETACHED       0x00400000ULL
+#define EL0_CLONE_CHILD_SETTID   0x01000000ULL
 
 /* Linux AArch64 openat / lseek / unlinkat / fcntl flags */
 #define EL0_O_ACCMODE   0x0003
@@ -257,6 +281,8 @@ void arm64_exit_el0(int status) __attribute__((noreturn));
 
 /* C trap dispatcher, ELF64 & .wlf loader */
 void arm64_el0_sync_handler(pt_regs_arm64_t *regs);
+int  arm64_el0_is_active(void);
+void arm64_el0_irq_handler(pt_regs_arm64_t *regs);
 int  arm64_elf64_load_and_run(const void *elf_data, uint64_t elf_size, const char **argv, int argc);
 int  arm64_wlf_run_bytes(const uint8_t *wlf_data, uint32_t wlf_size, const char *argv0);
 int  arm64_wlf_run_bytes_argv(const uint8_t *wlf_data, uint32_t wlf_size, const char **argv, int argc);

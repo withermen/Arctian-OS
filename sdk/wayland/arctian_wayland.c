@@ -41,6 +41,32 @@
 #define WL_MAX_FRAME_CBS         64
 #define WL_DEFAULT_OUT_W         1280
 #define WL_DEFAULT_OUT_H         720
+#define WL_MOBILE_PORTRAIT_W     480
+#define WL_MOBILE_PORTRAIT_H     800
+
+static int32_t wl_output_default_w(void) {
+    const char *ew = getenv("ARCTIAN_WAYLAND_W");
+    if (ew && atoi(ew) > 0) return (int32_t)atoi(ew);
+    const char *mo = getenv("ARCTIAN_MOBILE_ORIENTATION");
+    if (mo && strcmp(mo, "landscape") == 0) return WL_MOBILE_PORTRAIT_H;
+    if (mo && strcmp(mo, "portrait") == 0) return WL_MOBILE_PORTRAIT_W;
+    const char *mp = getenv("ARCTIAN_MOBILE_PORTRAIT");
+    if (mp && strcmp(mp, "1") == 0) return WL_MOBILE_PORTRAIT_W;
+    if (mp && strcmp(mp, "0") == 0) return WL_MOBILE_PORTRAIT_H;
+    return WL_DEFAULT_OUT_W;
+}
+
+static int32_t wl_output_default_h(void) {
+    const char *eh = getenv("ARCTIAN_WAYLAND_H");
+    if (eh && atoi(eh) > 0) return (int32_t)atoi(eh);
+    const char *mo = getenv("ARCTIAN_MOBILE_ORIENTATION");
+    if (mo && strcmp(mo, "landscape") == 0) return WL_MOBILE_PORTRAIT_W;
+    if (mo && strcmp(mo, "portrait") == 0) return WL_MOBILE_PORTRAIT_H;
+    const char *mp = getenv("ARCTIAN_MOBILE_PORTRAIT");
+    if (mp && strcmp(mp, "1") == 0) return WL_MOBILE_PORTRAIT_H;
+    if (mp && strcmp(mp, "0") == 0) return WL_MOBILE_PORTRAIT_W;
+    return WL_DEFAULT_OUT_H;
+}
 
 /* Wayland protocol enums */
 #define WL_SHM_FORMAT_ARGB8888   0u
@@ -934,11 +960,16 @@ static void send_shm_formats(wl_client_t *c, uint32_t shm_id) {
 static void send_output_info(wl_client_t *c, uint32_t out_id, uint32_t ver) {
     wl_msg_builder_t b;
 
+    int32_t out_w = wl_output_default_w();
+    int32_t out_h = wl_output_default_h();
+    int32_t phys_w = (out_h > out_w) ? 72 : 338;
+    int32_t phys_h = (out_h > out_w) ? 120 : 190;
+
     msg_init(&b);
     msg_put_i32(&b, 0);
     msg_put_i32(&b, 0);
-    msg_put_i32(&b, 338);
-    msg_put_i32(&b, 190);
+    msg_put_i32(&b, phys_w);
+    msg_put_i32(&b, phys_h);
     msg_put_i32(&b, 0); /* subpixel unknown */
     msg_put_str(&b, "Arctian");
     msg_put_str(&b, "Arctian Display");
@@ -947,8 +978,8 @@ static void send_output_info(wl_client_t *c, uint32_t out_id, uint32_t ver) {
 
     msg_init(&b);
     msg_put_u32(&b, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED);
-    msg_put_i32(&b, WL_DEFAULT_OUT_W);
-    msg_put_i32(&b, WL_DEFAULT_OUT_H);
+    msg_put_i32(&b, out_w);
+    msg_put_i32(&b, out_h);
     msg_put_i32(&b, 60000);
     msg_send(c, &b, out_id, 1u); /* wl_output::mode = 1 */
 
@@ -1656,7 +1687,7 @@ static void handle_xdg_toplevel_req(wl_client_t *c, wl_obj_t *o, uint16_t op, wl
             }
             wl_obj_t *xo = client_get_obj(c, tl->xdg_surface_id);
             if (xo && xo->type == OBJ_XDG_SURFACE && xo->data) {
-                send_xdg_toplevel_configure(c, tl, WL_DEFAULT_OUT_W, WL_DEFAULT_OUT_H);
+                send_xdg_toplevel_configure(c, tl, wl_output_default_w(), wl_output_default_h());
                 send_xdg_surface_configure(c, (xdg_surface_t *)xo->data, next_serial());
             }
             break;
@@ -1677,7 +1708,7 @@ static void handle_xdg_toplevel_req(wl_client_t *c, wl_obj_t *o, uint16_t op, wl
             tl->fullscreen = 1;
             wl_obj_t *xo = client_get_obj(c, tl->xdg_surface_id);
             if (xo && xo->type == OBJ_XDG_SURFACE && xo->data) {
-                send_xdg_toplevel_configure(c, tl, WL_DEFAULT_OUT_W, WL_DEFAULT_OUT_H);
+                send_xdg_toplevel_configure(c, tl, wl_output_default_w(), wl_output_default_h());
                 send_xdg_surface_configure(c, (xdg_surface_t *)xo->data, next_serial());
             }
             break;

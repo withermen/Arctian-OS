@@ -72,6 +72,29 @@ void mmu_init(void) {
         s_l1_table[65] = (65ULL * BLOCK_1GB) | MMU_ATTR_DEVICE | PAGE_AF | PAGE_PXN | PAGE_UXN | PAGE_DESC_BLOCK;
     }
 
+    /* Map high simple-framebuffer or FDT MMIO regions if outside initial 4 GB tables */
+    if (fi->has_simplefb && fi->fb_base > 0ULL && fi->fb_size > 0ULL) {
+        uint64_t start_gb = fi->fb_base / BLOCK_1GB;
+        uint64_t end_gb   = (fi->fb_base + fi->fb_size - 1ULL) / BLOCK_1GB;
+        for (uint64_t idx = start_gb; idx <= end_gb && idx < 512ULL; idx++) {
+            if (idx >= 4ULL && s_l1_table[idx] == 0ULL) {
+                s_l1_table[idx] = (idx * BLOCK_1GB) | ATTR_NORMAL_NC | PAGE_SH_OUTER | PAGE_AF | PAGE_DESC_BLOCK;
+            }
+        }
+    }
+    if (fi->has_uart0 && fi->uart0_base > 0ULL) {
+        uint64_t idx = fi->uart0_base / BLOCK_1GB;
+        if (idx >= 4ULL && idx < 512ULL && s_l1_table[idx] == 0ULL) {
+            s_l1_table[idx] = (idx * BLOCK_1GB) | MMU_ATTR_DEVICE | PAGE_AF | PAGE_PXN | PAGE_UXN | PAGE_DESC_BLOCK;
+        }
+    }
+    if (fi->has_gic && fi->gicd_base > 0ULL) {
+        uint64_t idx = fi->gicd_base / BLOCK_1GB;
+        if (idx >= 4ULL && idx < 512ULL && s_l1_table[idx] == 0ULL) {
+            s_l1_table[idx] = (idx * BLOCK_1GB) | MMU_ATTR_DEVICE | PAGE_AF | PAGE_PXN | PAGE_UXN | PAGE_DESC_BLOCK;
+        }
+    }
+
     /* Attr0 = 0xFF (Normal WB), Attr1 = 0x00 (Device-nGnRnE), Attr2 = 0x44 (Normal NC) */
     uint64_t mair = 0x00000000004400FFULL;
     /* T0SZ=25 (39-bit VA), IRGN0=WBWA, ORGN0=WBWA, SH0=Inner, TG0=4KB, EPD1=1, IPS=40-bit */

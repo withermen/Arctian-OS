@@ -1,6 +1,7 @@
 #include "dsk.h"
 #include "dpi.h"
 #include "oom_ui.h"
+#include "mobile_shell.h"
 #include <stdint.h>
 #include <string.h>
 /* Secim araligini gormek icin LVGL ozel basligi (Ctrl+C/X/A): altyapi
@@ -620,11 +621,25 @@ void desktop_main(void *arg) {
         update_boot_step();
     }
     dsk_loading_pump();
-    build_desktop_icons();
-    dsk_loading_pump();
-    build_start_menu(scr);
-    dsk_loading_pump();
-    build_taskbar(scr);
+    {
+#ifdef ARCTIAN_MOBILE_BUILD
+        int use_mobile_shell = 1;
+#else
+        int mob_w = (g_asi && g_asi->gfx && g_asi->gfx->width) ? g_asi->gfx->width() : 0;
+        int mob_h = (g_asi && g_asi->gfx && g_asi->gfx->height) ? g_asi->gfx->height() : 0;
+        int use_mobile_shell = mobile_shell_is_portrait(mob_w, mob_h);
+#endif
+        if (use_mobile_shell) {
+            mobile_shell_init_overlay(scr);
+            dsk_loading_pump();
+        } else {
+            build_desktop_icons();
+            dsk_loading_pump();
+            build_start_menu(scr);
+            dsk_loading_pump();
+            build_taskbar(scr);
+        }
+    }
     assistant_init();   /* asistan paneli — gorev cubugu dugmesiyle acilir */
     oom_ui_init();      /* RAM Doldu! kurtarma ekrani hazirligi */
 
@@ -837,10 +852,11 @@ void desktop_main(void *arg) {
             static uint64_t s_house_ms = 0;
             if (!loop_now || loop_now - s_house_ms >= 30u) {
                 s_house_ms = loop_now;
-                if (!win_resize_is_active()) poll_icons();
+                if (!win_resize_is_active() && !mobile_shell_is_active()) poll_icons();
                 clock_tick();
                 power_tick();
                 tb_poll();
+                if (mobile_shell_is_active()) mobile_shell_tick();
                 dsk_loading_tick();
                 /* 1.2: Disk writeback yalnizca kullanici fare/pencere suruklemiyorken
                  * bosta calisir; onplan animasyon ve fareyi bloklamaz (en fazla 1/sn). */
@@ -1027,13 +1043,13 @@ void desktop_main(void *arg) {
                 s_last_act_ms = now_ms;
 #ifdef __x86_64__
                 asm volatile("hlt");
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__arm__)
                 __asm__ volatile("yield");
 #endif
             } else if ((now_ms - s_last_act_ms) < 200u) {
 #ifdef __x86_64__
                 asm volatile("hlt");
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__arm__)
                 __asm__ volatile("yield");
 #endif
             } else {
@@ -1041,7 +1057,7 @@ void desktop_main(void *arg) {
                 while (g_asi->time->ticks_ms() < until) {
 #ifdef __x86_64__
                     asm volatile("hlt");
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__arm__)
                     if (g_asi->time && g_asi->time->sleep_ms) g_asi->time->sleep_ms(1);
                     else __asm__ volatile("yield");
 #endif

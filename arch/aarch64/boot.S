@@ -1,6 +1,21 @@
 .section ".text.boot"
 .global _start
 
+#ifdef ARCTIAN_MOBILE_BUILD
+/* Standard 64-byte Linux ARM64 Image boot header */
+_image_header:
+    b       _start                  /* 0x00: code0 - branch to kernel entry */
+    .long   0                       /* 0x04: code1 */
+    .quad   0x00080000              /* 0x08: text_offset (512 KB) */
+    .quad   __kernel_image_size     /* 0x10: image_size */
+    .quad   0x000000000000000A      /* 0x18: flags (LE, 4K pages, phys anywhere) */
+    .quad   0                       /* 0x20: res2 */
+    .quad   0                       /* 0x28: res3 */
+    .quad   0                       /* 0x30: res4 */
+    .long   0x644d5241              /* 0x38: magic ("ARM\x64") */
+    .long   0                       /* 0x3C: res5 */
+#endif
+
 _start:
     /* Preserve DTB pointer passed by firmware/QEMU in x0 */
     mov     x19, x0
@@ -55,9 +70,15 @@ _start:
     msr     cpacr_el1, x1
     isb
 
+#ifdef ARCTIAN_MOBILE_BUILD
+    /* Stack grows down from below the Image header */
+    adr     x1, _image_header
+    mov     sp, x1
+#else
     /* Stack grows down from below 0x80000 */
     ldr     x1, =_start
     mov     sp, x1
+#endif
 
     /* Install EL1 exception vector table */
     adr     x1, _vectors
@@ -132,7 +153,9 @@ _vectors:
     .align 7
     b       .Lel0_sync_entry
 
-    VEC_ENTRY 9
+    /* Vector 9 (0x480): Lower EL using AArch64, IRQ (preemptive timer / GIC) */
+    .align 7
+    b       .Lel0_irq_entry
     VEC_ENTRY 10
     VEC_ENTRY 11
     VEC_ENTRY 12
@@ -140,7 +163,7 @@ _vectors:
     VEC_ENTRY 14
     VEC_ENTRY 15
 
-.Lel0_sync_entry:
+.macro EL0_SAVE_FRAME
     sub     sp, sp, #512
     stp     q0,  q1,  [sp, #(0  * 32)]
     stp     q2,  q3,  [sp, #(1  * 32)]
@@ -182,10 +205,20 @@ _vectors:
     stp     x10, x11, [sp, #(16 * 16)]
     mrs     x12, tpidr_el0
     stp     x12, xzr, [sp, #(17 * 16)]
+.endm
 
+.Lel0_sync_entry:
+    EL0_SAVE_FRAME
     mov     x0, sp
     bl      arm64_el0_sync_handler
+    b       .Lel0_trap_ret
 
+.Lel0_irq_entry:
+    EL0_SAVE_FRAME
+    mov     x0, sp
+    bl      arm64_el0_irq_handler
+
+.Lel0_trap_ret:
     ldp     x12, xzr, [sp, #(17 * 16)]
     msr     tpidr_el0, x12
     ldp     x10, x11, [sp, #(16 * 16)]
@@ -272,6 +305,8 @@ arm64_enter_el0:
 .global arm64_exit_el0
 arm64_exit_el0:
     mov     w12, w0
+    msr     cntp_ctl_el0, xzr
+    isb
     ldr     x9, =g_el0_kctx
     ldr     x11, [x9, #184]
     cbz     x11, .Lpark

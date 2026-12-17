@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "fdt.h"
+#include "posix_gfx.h"
 
 /* BCM2711 (Raspberry Pi 4 Model B Rev 1.4) Peripheral Map */
 #define BCM2711_PERIPH_BASE   0xFE000000UL
@@ -144,6 +145,7 @@ typedef struct {
 } rpi4_hdmi_info_t;
 
 int  hdmi_init(void);
+int  hdmi_init_mode(uint32_t width, uint32_t height);
 void hdmi_clear(uint32_t color);
 void hdmi_draw_header(void);
 void hdmi_putc(char c);
@@ -151,7 +153,46 @@ void hdmi_puts(const char *s);
 void hdmi_printf(const char *fmt, ...);
 const rpi4_hdmi_info_t *hdmi_get_info(void);
 
-/* Dual-output logger (UART + HDMI when ready) */
+/* Mobile simple-framebuffer display driver (arch/aarch64/mobile_fb.c) */
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint32_t bpp;
+    uint64_t fb_phys;
+    uint64_t fb_size;
+    char     format[16];
+    int      is_bgrx;
+    int      ready;
+} mobile_fb_info_t;
+
+int  mobile_fb_init(void);
+const mobile_fb_info_t *mobile_fb_info(void);
+void mobile_fb_present(void);
+void mobile_fb_present_rect(int x, int y, int w, int h);
+void mobile_fb_clear(uint32_t color);
+void mobile_fb_draw_header(void);
+void mobile_fb_putc(char c);
+void mobile_fb_puts(const char *s);
+void mobile_fb_printf(const char *fmt, ...);
+
+/* Mobile capacitive touch input abstraction (arch/aarch64/mobile_input.c) */
+typedef struct {
+    int32_t  x;
+    int32_t  y;
+    uint8_t  pressed;
+    uint8_t  finger_id;
+    uint16_t reserved;
+    uint64_t timestamp_us;
+} mobile_touch_event_t;
+
+void mobile_touch_init(void);
+int  mobile_touch_push(int32_t x, int32_t y, uint8_t pressed, uint8_t finger_id);
+int  mobile_touch_poll(mobile_touch_event_t *out);
+int  mobile_touch_pending(void);
+void mobile_touch_clear(void);
+
+/* Dual-output logger (UART + active display when ready) */
 void rpi4_printf(const char *fmt, ...);
 
 void gic_init(void);
@@ -312,5 +353,34 @@ void  arm64_input_inject_mouse(int x, int y, int buttons, int scroll);
 void  arm64_input_set_mods(int ctrl, int shift, int alt, int win);
 void  arm64_input_poll(void);
 void  desktop_main(void *arg);
+
+/* AArch64 EL0 posix_gfx Wayland/LVGL/HDMI bridge (arch/aarch64/el0_gfx_arm64.c) */
+void     arm64_gfx_bridge_init(void);
+void     arm64_gfx_register_desktop(
+             void *(*on_open)(int win_id, const char *title, uint32_t w, uint32_t h),
+             void  (*on_blit)(void *handle, int win_id, int32_t x, int32_t y, int32_t w, int32_t h),
+             void  (*on_close)(void *handle));
+void     arm64_gfx_register_set_flags(void (*on_set_flags)(void *handle, uint32_t flags));
+int      arm64_gfx_copy_rect(int win_id, uint32_t *dst_argb, uint32_t dst_stride_px,
+                             int32_t x, int32_t y, int32_t w, int32_t h);
+void     arm64_gfx_push_event(int win_id, const arctian_gfx_event_t *ev);
+void     arm64_gfx_drain(void);
+int      arm64_gfx_resize_win(int win_id, uint32_t w, uint32_t h);
+uint32_t arm64_gfx_clip_seq(void);
+int      arm64_gfx_clip_get(char *out, uint32_t cap);
+void     arm64_gfx_clip_set(const char *str, uint32_t len, uint32_t *seq_out);
+int      arm64_gfx_has_active_windows(void);
+int      arm64_gfx_is_pumping(void);
+void     arm64_gfx_pump_compositor(int force_present);
+int      arm64_gfx_win_create(const char *title, uint32_t w, uint32_t h, uint32_t flags);
+int      arm64_gfx_win_mmap_info(int win_id, uint64_t *phys_base_out, uint64_t *byte_size_out);
+int      arm64_gfx_win_present(int win_id, int32_t x, int32_t y, int32_t w, int32_t h);
+int      arm64_gfx_win_poll(int win_id, arctian_gfx_event_t *ev_out, int timeout_ms);
+int      arm64_gfx_win_resize(int win_id, uint32_t w, uint32_t h);
+int      arm64_gfx_win_set_flags(int win_id, uint32_t flags);
+void     arm64_gfx_win_close(int win_id);
+uint32_t arm64_gfx_win_poll_mask(int win_id);
+int64_t  arm64_gfx_win_read_events(int win_id, arctian_gfx_event_t *dst,
+                                   size_t max_events, int nonblock);
 
 #endif /* ARCTIAN_AARCH64_ARCH_H */

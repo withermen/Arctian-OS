@@ -101,7 +101,7 @@ DESKTOP_INCLUDES = $(CORE_INCLUDES) -Ilib/gfx -Idesktop -Idesktop/port -Idesktop
 # `find build` kullanildiginda SDK emulatorunun (build/emu) kendi dizinine
 # GORE yazilmis .d dosyalari da iceri aliniyor ve make
 # "No rule to make target ../../desktop/port/lv_port.c" hatasiyla duruyordu.
-ifneq ($(and $(MAKECMDGOALS),$(if $(filter-out rpi4 rpi4-img qemu-rpi4,$(MAKECMDGOALS)),,1)),1)
+ifneq ($(and $(MAKECMDGOALS),$(if $(filter-out rpi4 rpi4-img qemu-rpi4 mobile,$(MAKECMDGOALS)),,1)),1)
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 endif
 
@@ -491,7 +491,8 @@ RPI4_APP_OBJS     = $(addprefix $(RPI4_OBJ_DIR)/apps/,$(addsuffix .o,$(APP_DIRS)
 RPI4_APPS_REG_C   = $(RPI4_OBJ_DIR)/desktop/apps_registry.c
 RPI4_APPS_REG_OBJ = $(RPI4_OBJ_DIR)/desktop/apps_registry.o
 
-RPI4_DSK_OBJS   = $(patsubst %.c,$(RPI4_OBJ_DIR)/%.o,$(DESKTOP_C)) \
+RPI4_DSK_SRCS   = $(sort $(DESKTOP_C) desktop/mobile_shell.c)
+RPI4_DSK_OBJS   = $(patsubst %.c,$(RPI4_OBJ_DIR)/%.o,$(RPI4_DSK_SRCS)) \
                   $(patsubst %.c,$(RPI4_OBJ_DIR)/%.o,$(LVGL_C)) \
                   $(RPI4_ASSET_OBJS) $(RPI4_APP_OBJS) $(RPI4_APPS_REG_OBJ)
 
@@ -637,6 +638,181 @@ rpi4-img: $(RPI4_IMG)
 
 qemu-rpi4: $(RPI4_KERNEL)
 	qemu-system-aarch64 -M raspi4b -kernel $(RPI4_KERNEL) -serial stdio
+
+# --- Arctian Mobile (ARM64 bare-metal Android Image) -------------------------
+MOBILE_BUILD          = $(OUT_DIR)/mobile
+MOBILE_OBJ_DIR        = $(MOBILE_BUILD)/obj
+MOBILE_ELF            = $(MOBILE_BUILD)/arctian-mobile.elf
+MOBILE_IMAGE          = $(MOBILE_BUILD)/Image
+
+MOBILE_BASE_CFLAGS    = $(RPI4_BASE_CFLAGS) -DARCTIAN_MOBILE_BUILD=1
+MOBILE_CFLAGS         = $(MOBILE_BASE_CFLAGS) -Wall -Wextra -Werror -O2 \
+                        -I$(RPI4_DIR) -Iinclude/arctian -Ilib/core \
+                        -Ikernel_plus/net -Ikernel_plus/tls -Ikernel_plus/drivers \
+                        -Ikernel_plus/system -Ilib/drivers -Ilib/fs
+MOBILE_DSK_CFLAGS     = $(MOBILE_BASE_CFLAGS) -Wall -Wextra -O2 $(DESKTOP_INCLUDES)
+MOBILE_MBEDTLS_CFLAGS = $(filter-out -Wall -Wextra,$(MOBILE_BASE_CFLAGS)) -O2 -w -I$(MBEDTLS_DIR)/include
+
+MOBILE_ARCH_OBJS      = $(patsubst $(RPI4_DIR)/%.c,$(MOBILE_OBJ_DIR)/arch/%.o,$(RPI4_C_SRCS)) \
+                        $(patsubst $(RPI4_DIR)/%.S,$(MOBILE_OBJ_DIR)/arch/%.o,$(RPI4_S_SRCS)) \
+                        $(MOBILE_OBJ_DIR)/arch/rpi_diag_wlf_blob.o \
+                        $(MOBILE_OBJ_DIR)/arch/el0_musl_blobs.o
+
+MOBILE_ASSET_OBJS :=
+define MOBILE_BIN2C_ASSET
+MOBILE_ASSET_OBJS += $$(MOBILE_OBJ_DIR)/desktop/assets/$(2).o
+$$(MOBILE_OBJ_DIR)/desktop/assets/$(2).c: $(1) tools/bin2c.py
+	@mkdir -p $$(dir $$@)
+	python3 tools/bin2c.py $(1) $$@ $(3)
+
+$$(MOBILE_OBJ_DIR)/desktop/assets/$(2).o: $$(MOBILE_OBJ_DIR)/desktop/assets/$(2).c
+	@mkdir -p $$(dir $$@)
+	$$(AARCH64_CC) $$(MOBILE_DSK_CFLAGS) -c -o $$@ $$<
+endef
+
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/Inter.ttf,font_data,font_ttf))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/ArimoBold.ttf,font_arimo,font_arimo))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/Anton-Regular.ttf,font_anton,font_anton))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/AbrilFatface-Regular.ttf,font_abril,font_abril))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/DejaVuSerif-Bold.ttf,font_serif,font_serif))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/IBMPlexSans-Regular.ttf,font_plex,font_plex))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/IBMPlexSans-SemiBold.ttf,font_plex_sb,font_plex_sb))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/Manrope-Thin.ttf,font_manrope_thin,font_manrope_thin))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/Manrope-SemiBold.ttf,font_manrope_sb,font_manrope_sb))
+$(eval $(call MOBILE_BIN2C_ASSET,design/font/Manrope-Bold.ttf,font_manrope_bold,font_manrope_bold))
+$(eval $(call MOBILE_BIN2C_ASSET,design/wallpaper/back.png,wallpaper_data,wallpaper_png))
+$(eval $(call MOBILE_BIN2C_ASSET,design/logo/logo.png,logo_data,logo_png))
+
+MOBILE_APP_OBJS     = $(addprefix $(MOBILE_OBJ_DIR)/apps/,$(addsuffix .o,$(APP_DIRS)))
+MOBILE_APPS_REG_C   = $(MOBILE_OBJ_DIR)/desktop/apps_registry.c
+MOBILE_APPS_REG_OBJ = $(MOBILE_OBJ_DIR)/desktop/apps_registry.o
+
+MOBILE_DSK_SRCS     = $(sort $(DESKTOP_C) desktop/mobile_shell.c)
+MOBILE_DSK_OBJS     = $(patsubst %.c,$(MOBILE_OBJ_DIR)/%.o,$(MOBILE_DSK_SRCS)) \
+                      $(patsubst %.c,$(MOBILE_OBJ_DIR)/%.o,$(LVGL_C)) \
+                      $(MOBILE_ASSET_OBJS) $(MOBILE_APP_OBJS) $(MOBILE_APPS_REG_OBJ)
+
+MOBILE_NET_OBJS     = $(patsubst %.c,$(MOBILE_OBJ_DIR)/%.o,$(RPI4_NET_C))
+MOBILE_MBEDTLS_OBJS = $(patsubst $(MBEDTLS_DIR)/library/%.c,$(MOBILE_OBJ_DIR)/mbedtls/%.o,$(MBEDTLS_SRCS))
+MOBILE_MBEDTLS_LIB  = $(MOBILE_OBJ_DIR)/mbedtls/libmbedtls.a
+
+define MOBILE_WLF_BLOB
+MOBILE_WLF_SRC_$(1) := $$(wildcard $$(OUT_DIR)/wlf/$(1)-aarch64.wlf)
+MOBILE_ARCH_OBJS += $$(MOBILE_OBJ_DIR)/arch/wlf_$(1)_blob.o
+
+$$(MOBILE_OBJ_DIR)/arch/wlf_$(1)_blob.c: $$(MOBILE_WLF_SRC_$(1)) tools/bin2c.py
+	@mkdir -p $$(dir $$@)
+	@if [ -n "$$(MOBILE_WLF_SRC_$(1))" ]; then \
+	    python3 tools/bin2c.py $$(MOBILE_WLF_SRC_$(1)) $$@ g_wlf_$(1); \
+	else \
+	    printf 'const unsigned char g_wlf_$(1)[] = {0};\nconst unsigned int g_wlf_$(1)_len = 0;\n' > $$@; \
+	fi
+
+$$(MOBILE_OBJ_DIR)/arch/wlf_$(1)_blob.o: $$(MOBILE_OBJ_DIR)/arch/wlf_$(1)_blob.c
+	@mkdir -p $$(dir $$@)
+	$$(AARCH64_CC) $$(MOBILE_CFLAGS) -c -o $$@ $$<
+endef
+
+$(foreach id,$(RPI4_APP_WLF_IDS),$(eval $(call MOBILE_WLF_BLOB,$(id))))
+
+MOBILE_OBJS = $(MOBILE_ARCH_OBJS) $(MOBILE_DSK_OBJS) $(MOBILE_NET_OBJS)
+
+ifneq ($(filter mobile,$(MAKECMDGOALS)),)
+-include $(shell find $(MOBILE_OBJ_DIR)/arch $(MOBILE_OBJ_DIR)/kernel_plus $(MOBILE_OBJ_DIR)/lib $(MOBILE_OBJ_DIR)/mbedtls -name '*.d' 2>/dev/null)
+endif
+
+.PHONY: mobile
+
+$(MOBILE_OBJ_DIR)/arch/rpi_diag_wlf_blob.c: $(RPI4_DIAG_WLF) tools/bin2c.py
+	@mkdir -p $(dir $@)
+	@if [ -n "$(RPI4_DIAG_WLF)" ]; then \
+	    python3 tools/bin2c.py $(RPI4_DIAG_WLF) $@ g_rpi_diag_wlf; \
+	else \
+	    printf 'const unsigned char g_rpi_diag_wlf[] = {0};\nconst unsigned int g_rpi_diag_wlf_len = 0;\n' > $@; \
+	fi
+
+$(MOBILE_OBJ_DIR)/arch/rpi_diag_wlf_blob.o: $(MOBILE_OBJ_DIR)/arch/rpi_diag_wlf_blob.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_CFLAGS) -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/arch/el0_musl_blobs.c: $(RPI4_MUSL_SO) $(RPI4_HELLO_DYN) tools/bin2c.py
+	@mkdir -p $(dir $@)
+	@if [ -n "$(RPI4_MUSL_SO)" ] && [ -n "$(RPI4_HELLO_DYN)" ]; then \
+	    python3 tools/bin2c.py $(RPI4_MUSL_SO) $@.so.tmp g_el0_ld_musl && \
+	    python3 tools/bin2c.py $(RPI4_HELLO_DYN) $@.dyn.tmp g_el0_hello_dyn && \
+	    cat $@.so.tmp $@.dyn.tmp > $@ && \
+	    rm -f $@.so.tmp $@.dyn.tmp; \
+	else \
+	    printf 'const unsigned char g_el0_ld_musl[] = {0};\nconst unsigned int g_el0_ld_musl_len = 0;\nconst unsigned char g_el0_hello_dyn[] = {0};\nconst unsigned int g_el0_hello_dyn_len = 0;\n' > $@; \
+	fi
+
+$(MOBILE_OBJ_DIR)/arch/el0_musl_blobs.o: $(MOBILE_OBJ_DIR)/arch/el0_musl_blobs.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_CFLAGS) -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/arch/%.o: $(RPI4_DIR)/%.c $(RPI4_DIR)/arch.h $(RPI4_DIR)/fdt.h $(RPI4_DIR)/font8x16.h
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_CFLAGS) -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/arch/%.o: $(RPI4_DIR)/%.S
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_CFLAGS) -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/third_party/lvgl/src/draw/sw/%.o: third_party/lvgl/src/draw/sw/%.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_DSK_CFLAGS) -O3 -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/third_party/lvgl/%.o: third_party/lvgl/%.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_DSK_CFLAGS) -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/lib/gfx/png.o: lib/gfx/png.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_DSK_CFLAGS) -O3 -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/lib/gfx/svg.o: lib/gfx/svg.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_DSK_CFLAGS) -O3 -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/desktop/wallpaper.o: desktop/wallpaper.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_DSK_CFLAGS) -O3 -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_DSK_CFLAGS) -c -o $@ $<
+
+$(MOBILE_APPS_REG_C): $(wildcard desktop/apps/*/app.json) $(wildcard desktop/apps/*/icon.*) tools/gen_apps.py
+	@mkdir -p $(dir $@)
+	ARCTIAN_OBJ=$(MOBILE_OBJ_DIR) python3 tools/gen_apps.py
+
+$(MOBILE_APPS_REG_OBJ): $(MOBILE_APPS_REG_C)
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_DSK_CFLAGS) -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/apps/%.o: desktop/apps/%/main.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_DSK_CFLAGS) -Dapp_entry=app_$*_entry -c -o $@ $<
+
+$(MOBILE_OBJ_DIR)/mbedtls/%.o: $(MBEDTLS_DIR)/library/%.c
+	@mkdir -p $(dir $@)
+	$(AARCH64_CC) $(MOBILE_MBEDTLS_CFLAGS) -c -o $@ $<
+
+$(MOBILE_MBEDTLS_LIB): $(MOBILE_MBEDTLS_OBJS)
+	@mkdir -p $(dir $@)
+	$(AARCH64_AR) rcs $@ $^
+
+$(MOBILE_ELF): $(MOBILE_OBJS) $(MOBILE_MBEDTLS_LIB) $(RPI4_DIR)/linker.ld
+	@mkdir -p $(dir $@)
+	$(AARCH64_LD) -nostdlib --no-warn-rwx-segments --wrap=lv_obj_send_event -T $(RPI4_DIR)/linker.ld -o $@ $(MOBILE_OBJS) $(MOBILE_MBEDTLS_LIB) $(AARCH64_LIBGCC)
+
+$(MOBILE_IMAGE): $(MOBILE_ELF)
+	$(AARCH64_OBJCOPY) -O binary $< $@
+
+mobile: $(MOBILE_IMAGE)
+	@if [ -f tools/mobile/mk_mobile_bootimg.py ]; then \
+	    ARCTIAN_MOBILE_BUILD_DIR=$(MOBILE_BUILD) python3 tools/mobile/mk_mobile_bootimg.py; \
+	fi
 
 
 

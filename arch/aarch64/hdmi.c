@@ -158,12 +158,42 @@ void hdmi_draw_header(void) {
     fill_rect(0, 0, g_hdmi.width, HDR_HEIGHT - 2U, COL_HDR_BG);
     fill_rect(0, HDR_HEIGHT - 2U, g_hdmi.width, 2U, COL_HDR_ACCENT);
 
-    draw_text_at(16U, 14U, "ARCTIAN OS 1.5.0  |  BCM2711 AArch64 (Raspberry Pi 4)",
-                 COL_HDR_TEXT, COL_HDR_BG);
+    const char *left_lbl = (g_hdmi.width >= 600U)
+        ? "ARCTIAN OS 1.5.0  |  AArch64"
+        : "ARCTIAN AArch64";
+    draw_text_at(16U, 14U, left_lbl, COL_HDR_TEXT, COL_HDR_BG);
 
-    const char *right_lbl = "HDMI XRGB8888 1280x720";
-    uint32_t lbl_w = (uint32_t)kstrlen(right_lbl) * GLYPH_W;
-    if (g_hdmi.width > lbl_w + 32U) {
+    char right_lbl[32];
+    const char *pfx = "HDMI ";
+    uint32_t pos = 0U;
+    while (*pfx && pos + 1U < sizeof(right_lbl)) {
+        right_lbl[pos++] = *pfx++;
+    }
+    uint32_t vals[2] = { g_hdmi.width, g_hdmi.height };
+    for (int vi = 0; vi < 2; vi++) {
+        if (vi == 1 && pos + 1U < sizeof(right_lbl)) {
+            right_lbl[pos++] = 'x';
+        }
+        char num[12];
+        int ni = 0;
+        uint32_t v = vals[vi];
+        if (v == 0U) {
+            num[ni++] = '0';
+        } else {
+            while (v > 0U && ni < (int)sizeof(num)) {
+                num[ni++] = (char)('0' + (v % 10U));
+                v /= 10U;
+            }
+        }
+        while (ni > 0 && pos + 1U < sizeof(right_lbl)) {
+            right_lbl[pos++] = num[--ni];
+        }
+    }
+    right_lbl[pos] = '\0';
+
+    uint32_t lbl_w = pos * GLYPH_W;
+    uint32_t left_w = (uint32_t)kstrlen(left_lbl) * GLYPH_W;
+    if (g_hdmi.width > left_w + lbl_w + 48U) {
         draw_text_at(g_hdmi.width - lbl_w - 16U, 14U, right_lbl,
                      0x0079C0FFU, COL_HDR_BG);
     }
@@ -250,7 +280,14 @@ void hdmi_puts(const char *s) {
     }
 }
 
-int hdmi_init(void) {
+int hdmi_init_mode(uint32_t target_w, uint32_t target_h) {
+    if (target_w == 0U) {
+        target_w = HDMI_TARGET_W;
+    }
+    if (target_h == 0U) {
+        target_h = HDMI_TARGET_H;
+    }
+
     kmemset(&g_hdmi, 0, sizeof(g_hdmi));
     g_hdmi.edid_mfr[0] = '-';
     g_hdmi.edid_mfr[1] = '\0';
@@ -264,13 +301,13 @@ int hdmi_init(void) {
     mbox_buf[2]  = MBOX_TAG_SET_PHYS_WH;
     mbox_buf[3]  = 8U;
     mbox_buf[4]  = 8U;
-    mbox_buf[5]  = HDMI_TARGET_W;
-    mbox_buf[6]  = HDMI_TARGET_H;
+    mbox_buf[5]  = target_w;
+    mbox_buf[6]  = target_h;
     mbox_buf[7]  = MBOX_TAG_SET_VIRT_WH;
     mbox_buf[8]  = 8U;
     mbox_buf[9]  = 8U;
-    mbox_buf[10] = HDMI_TARGET_W;
-    mbox_buf[11] = HDMI_TARGET_H;
+    mbox_buf[10] = target_w;
+    mbox_buf[11] = target_h;
     mbox_buf[12] = MBOX_TAG_SET_VIRT_OFF;
     mbox_buf[13] = 8U;
     mbox_buf[14] = 8U;
@@ -327,6 +364,10 @@ int hdmi_init(void) {
 
     hdmi_clear(COL_BG);
     return 1;
+}
+
+int hdmi_init(void) {
+    return hdmi_init_mode(HDMI_TARGET_W, HDMI_TARGET_H);
 }
 
 const rpi4_hdmi_info_t *hdmi_get_info(void) {

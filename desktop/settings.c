@@ -1,5 +1,6 @@
 #include "dsk.h"
 #include "dpi.h"
+#include "mobile_shell.h"
 
 int g_reduce_motion;   /* tanim: kv 'motion' tersi; settings_apply_values yazar */
 
@@ -251,11 +252,24 @@ void shell_rebuild(void) {
 
     build_wallpaper();
     build_cursor();
-    build_desktop_icons();
-    build_start_menu(lv_screen_active());
-    build_taskbar(lv_screen_active());
-    if (g_taskbar && kv_get_int("safe_mode", 0))
-        lv_obj_set_style_blur_backdrop(g_taskbar, false, 0);
+    {
+#ifdef ARCTIAN_MOBILE_BUILD
+        int use_mob = 1;
+#else
+        int mw = (g_asi && g_asi->gfx && g_asi->gfx->width) ? g_asi->gfx->width() : 0;
+        int mh = (g_asi && g_asi->gfx && g_asi->gfx->height) ? g_asi->gfx->height() : 0;
+        int use_mob = mobile_shell_is_portrait(mw, mh);
+#endif
+        if (use_mob) {
+            mobile_shell_init_overlay(lv_screen_active());
+        } else {
+            build_desktop_icons();
+            build_start_menu(lv_screen_active());
+            build_taskbar(lv_screen_active());
+            if (g_taskbar && kv_get_int("safe_mode", 0))
+                lv_obj_set_style_blur_backdrop(g_taskbar, false, 0);
+        }
+    }
     assistant_init();   /* panel yeniden kurulur */
     update_app_indicators();
     qc_reinit();   /* hizli ayarlar/OSD/perde katmanlari yeniden kurulur */
@@ -301,18 +315,27 @@ void shell_apply_resolution(int idx) {
 
     lv_obj_t *scr = lv_screen_active();
     build_wallpaper();
-    build_desktop_icons();
-    if (g_icon_layer) {
-        int wi = 0;
-        if (g_wallpaper && lv_obj_get_parent(g_wallpaper) == scr)
-            wi = lv_obj_get_index(g_wallpaper);
-        lv_obj_move_to_index(g_icon_layer, wi + 1);
-    }
+#ifdef ARCTIAN_MOBILE_BUILD
+    int use_mob = 1;
+#else
+    int use_mob = mobile_shell_is_portrait(aw, ah);
+#endif
+    if (use_mob) {
+        mobile_shell_init_overlay(scr);
+    } else {
+        build_desktop_icons();
+        if (g_icon_layer) {
+            int wi = 0;
+            if (g_wallpaper && lv_obj_get_parent(g_wallpaper) == scr)
+                wi = lv_obj_get_index(g_wallpaper);
+            lv_obj_move_to_index(g_icon_layer, wi + 1);
+        }
 
-    build_start_menu(scr);
-    build_taskbar(scr);
-    if (g_taskbar && kv_get_int("safe_mode", 0))
-        lv_obj_set_style_blur_backdrop(g_taskbar, false, 0);
+        build_start_menu(scr);
+        build_taskbar(scr);
+        if (g_taskbar && kv_get_int("safe_mode", 0))
+            lv_obj_set_style_blur_backdrop(g_taskbar, false, 0);
+    }
 
     win_relayout_for_resolution(aw, ah);
     dsk_icon_cache_prune();

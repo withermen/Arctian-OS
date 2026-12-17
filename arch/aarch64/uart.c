@@ -19,6 +19,9 @@ static uintptr_t s_uart_base = BCM2711_UART0_BASE;
 
 void uart_init(void) {
     s_uart_base = (uintptr_t)fdt_get_uart0_base();
+    if (s_uart_base == 0UL) {
+        return;
+    }
     const fdt_info_t *fi = fdt_get_info();
 
     /* Disable PL011 before reconfiguring */
@@ -53,6 +56,9 @@ void uart_init(void) {
 }
 
 void uart_putc(char c) {
+    if (s_uart_base == 0UL) {
+        return;
+    }
     if (c == '\n') {
         uart_putc('\r');
     }
@@ -72,6 +78,9 @@ void uart_puts(const char *s) {
 }
 
 int uart_try_getc(char *out) {
+    if (s_uart_base == 0UL) {
+        return 0;
+    }
     if (mmio_read32(UART0_FR) & FR_RXFE) {
         return 0;
     }
@@ -224,10 +233,16 @@ static void hdmi_emit(char c, void *ctx) {
     hdmi_putc(c);
 }
 
+static void mobile_fb_emit(char c, void *ctx) {
+    (void)ctx;
+    mobile_fb_putc(c);
+}
+
 static void both_emit(char c, void *ctx) {
     (void)ctx;
     uart_putc(c);
     hdmi_putc(c);
+    mobile_fb_putc(c);
 }
 
 void uart_printf(const char *fmt, ...) {
@@ -241,6 +256,13 @@ void hdmi_printf(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     kvformat(hdmi_emit, NULL, fmt, ap);
+    va_end(ap);
+}
+
+void mobile_fb_printf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    kvformat(mobile_fb_emit, NULL, fmt, ap);
     va_end(ap);
 }
 

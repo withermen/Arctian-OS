@@ -1,4 +1,5 @@
 #include "dsk.h"
+#include "mobile_shell.h"
 
 
 /* Yuksek kaliteli yeniden olcekleme: buyutmede bilinear, kucultmede
@@ -219,6 +220,14 @@ void build_cursor(void) {
     static int s_size;
     static int s_gen;
 
+#ifdef ARCTIAN_MOBILE_BUILD
+    /* Mobil profilde (dokunmatik ekran) masaustu fare imleci gosterilmez. */
+    (void)s_size;
+    (void)s_gen;
+    if (s_cursor) lv_obj_add_flag(s_cursor, LV_OBJ_FLAG_HIDDEN);
+    return;
+#endif
+
     /* Tuval 22 birim (~%31 kucultulmus); dk_s ile ekran yuksekligine olceklenir. */
     int S = dk_s(22);
     if (S < 18) S = 18;
@@ -233,7 +242,12 @@ void build_cursor(void) {
         if (s_size == S) {
             lv_indev_t *indev = lv_port_get_indev();
             if (indev) lv_indev_set_cursor(indev, s_cursor);
-            lv_obj_move_foreground(s_cursor);
+            if (mobile_shell_is_active()) {
+                lv_obj_add_flag(s_cursor, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_remove_flag(s_cursor, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_move_foreground(s_cursor);
+            }
             return;
         }
         lv_indev_t *indev = lv_port_get_indev();
@@ -313,6 +327,9 @@ void build_cursor(void) {
     lv_obj_add_event_cb(cur, cursor_buf_free, LV_EVENT_DELETE, buf);
     lv_indev_t *indev = lv_port_get_indev();
     if (indev) lv_indev_set_cursor(indev, cur);
+    if (mobile_shell_is_active()) {
+        lv_obj_add_flag(cur, LV_OBJ_FLAG_HIDDEN);
+    }
     s_cursor = cur;
     s_size = S;
 }
