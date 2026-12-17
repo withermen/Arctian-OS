@@ -6,6 +6,7 @@
 #include "adl_wolf.h"
 #include "version.h"        /* surum: version.json -> ARCTIAN_VERSION */
 #include "miniz.h"
+#include "mobile_shell.h"
 #include <stdint.h>
 
 #define TERM_LOG_MAX 20000
@@ -345,6 +346,24 @@ static void cmd_ip(asi_t *asi) {
     if (asi->net->netmask) { asi->net->netmask(a); term_puts("Maske : "); term_put_ip(a); term_putc('\n'); }
     if (asi->net->gateway) { asi->net->gateway(a); term_puts("GW    : "); term_put_ip(a); term_putc('\n'); }
     if (asi->net->dns)     { asi->net->dns(a);     term_puts("DNS   : "); term_put_ip(a); term_putc('\n'); }
+}
+
+static void cmd_wifi(asi_t *asi) {
+    if (!asi || !asi->net) { term_puts("Ag servisi yok\n"); return; }
+    int hw = asi->net->wifi_hw ? asi->net->wifi_hw() : 0;
+    int st = asi->net->wifi_state ? asi->net->wifi_state() : ASI_WIFI_OFF;
+    const char *ssid = asi->net->wifi_ssid ? asi->net->wifi_ssid() : "";
+    term_puts("Wi-Fi donanim : "); term_puts(hw ? "var" : "yok/sanal"); term_putc('\n');
+    term_puts("Wi-Fi durum   : ");
+    if (st == ASI_WIFI_CONNECTED) term_puts("Bagli");
+    else if (st == ASI_WIFI_CONNECTING) term_puts("Baglaniyor");
+    else if (st == ASI_WIFI_FAILED) term_puts("Basarisiz");
+    else term_puts("Kapali");
+    term_putc('\n');
+    if (ssid && ssid[0]) {
+        term_puts("SSID          : "); term_puts(ssid); term_putc('\n');
+    }
+    cmd_ip(asi);
 }
 
 static void cmd_dns(asi_t *asi, const char *host) {
@@ -1312,6 +1331,53 @@ static void cmd_sysinfo(void) {
     if (arctian_store && arctian_store->count_installed) {
         term_puts("Paket   : "); term_put_uint((uint32_t)arctian_store->count_installed()); term_putc('\n');
     }
+}
+
+static void cmd_info(asi_t *asi) {
+    term_puts("  ___           _   _             \n");
+    term_puts(" / _ \\ _ __ ___| |_(_) __ _ _ __  \n");
+    term_puts("| |_| | '__/ __| __| |/ _` | '_ \\ \n");
+    term_puts("|  _  | | | (__| |_| | (_| | | | |\n");
+    term_puts("|_| |_|_|  \\___|\\__|_|\\__,_|_| |_|\n");
+    term_puts("----------------------------------\n");
+    term_puts("OS      : Arctian OS ");
+#ifdef ARCTIAN_MOBILE_BUILD
+    term_puts("Mobile ");
+#endif
+    term_puts(ARCTIAN_VERSION);
+    term_putc('\n');
+    if (asi && asi->gfx && asi->gfx->width && asi->gfx->height) {
+        term_puts("Ekran   : ");
+        term_put_uint((uint32_t)asi->gfx->width());
+        term_putc('x');
+        term_put_uint((uint32_t)asi->gfx->height());
+        term_putc('\n');
+    }
+    if (asi && asi->mem && asi->mem->info) {
+        asi_meminfo_t m;
+        m.total = m.used = m.free = m.heap_total = m.heap_used = 0;
+        asi->mem->info(&m);
+        uint32_t tot_mb  = (uint32_t)((m.total ? m.total : m.heap_total) / 1048576u);
+        uint32_t used_mb = (uint32_t)((m.used + m.heap_used) / 1048576u);
+        term_puts("Bellek  : "); term_put_uint(used_mb);
+        term_puts(" MB / "); term_put_uint(tot_mb); term_puts(" MB\n");
+    }
+    const char *u = arctian_auth_current();
+    term_puts("Kullanici: "); term_puts((u && u[0]) ? u : "arctian"); term_putc('\n');
+    term_puts("Dizin   : "); term_puts(g_cwd[0] ? g_cwd : "C:/"); term_putc('\n');
+    if (asi && asi->net && asi->net->link_type) {
+        int lt = asi->net->link_type();
+        term_puts("Ag      : ");
+        term_puts(lt == ASI_LINK_ETHERNET ? "Ethernet" :
+                  lt == ASI_LINK_WIFI ? "Wi-Fi" : "yok");
+        if (asi->net->wifi_ssid && asi->net->wifi_ssid()[0]) {
+            term_puts(" ("); term_puts(asi->net->wifi_ssid()); term_putc(')');
+        }
+        term_putc('\n');
+    }
+    term_puts("Uygulama: "); term_put_uint((uint32_t)arctian_shell_app_count());
+    term_puts("  Pencere: "); term_put_uint((uint32_t)arctian_shell_window_count());
+    term_putc('\n');
 }
 
 static int feed_find(const char *body, uint32_t len, const char *id, char *out, int cap) {
@@ -3522,6 +3588,10 @@ static void term_exec(asi_t *asi, const char *cmd) {
         cmd_date();
     } else if (str_eq(name, "sysinfo") || str_eq(name, "uname")) {
         cmd_sysinfo();
+    } else if (str_eq(name, "info") || str_eq(name, "neofetch")) {
+        cmd_info(asi);
+    } else if (str_eq(name, "wifi")) {
+        cmd_wifi(asi);
     } else if (str_eq(name, "mem") || str_eq(name, "free")) {
         cmd_mem();
     } else if (str_eq(name, "whoami")) {
@@ -3624,25 +3694,117 @@ static void tab_activate(int i);
 static void tabs_sync(void);
 static void tab_click_cb(lv_event_t *e);
 
-static void term_focus_cb(lv_event_t *e) {
-    (void)e;
+static int        g_mob_mode = 0;
+static int        g_mob_kb_on = 0;
+static int        g_last_w = 0;
+static int        g_last_h = 0;
+static lv_obj_t  *g_tab_scroll;
+static lv_obj_t  *g_chips_bar;
+static lv_obj_t  *g_input_bar;
+static lv_obj_t  *g_prompt_row;
+static lv_font_t *f_term;
+static lv_font_t *f_ui;
+static lv_font_t *f_chip;
+
+static int term_clamp(int v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static int term_is_mobile(void) {
+    if (mobile_shell_is_active()) return 1;
+    int w = g_win ? lv_obj_get_width(g_win) : 0;
+    if (w <= 0 && g_asi && g_asi->gfx && g_asi->gfx->width) w = g_asi->gfx->width();
+    return (w > 0 && w <= 560) ? 1 : 0;
+}
+
+static int term_dp(int dp) {
+    return mobile_shell_is_active() ? ms_dp(dp) : dp;
+}
+
+static void term_apply_fonts(int mob) {
+    if (mob) {
+        f_term = adl_font_get(term_clamp(term_dp(14), 15, 32));
+        f_ui   = adl_font_get(term_clamp(term_dp(13), 14, 30));
+        f_chip = adl_font_get(term_clamp(term_dp(12), 13, 26));
+    } else {
+        f_term = adl_font();
+        f_ui   = adl_font();
+        f_chip = adl_font_get(12);
+    }
+    if (!f_term) f_term = adl_font();
+    if (!f_ui)   f_ui   = adl_font();
+    if (!f_chip) f_chip = adl_font();
+}
+
+static int term_mob_kb_h(void) {
+    if (!mobile_shell_is_active()) return 0;
+    int sh = 0;
+    if (g_asi && g_asi->gfx && g_asi->gfx->height) sh = g_asi->gfx->height();
+    if (sh <= 0 && g_win) sh = lv_obj_get_height(g_win);
+    if (sh <= 0) sh = 800;
+    int min_h = term_clamp(ms_dp(150), 140, sh / 2);
+    int max_h = (sh * 44) / 100;
+    if (max_h < min_h) max_h = min_h;
+    return term_clamp((sh * 34) / 100, min_h, max_h);
+}
+
+static void term_sync_safe_padding(void) {
+    if (!g_win) return;
+    if (mobile_shell_is_active()) {
+        int st_h  = mobile_shell_status_h();
+        int nav_h = mobile_shell_nav_h();
+        int bot   = nav_h + (g_mob_kb_on ? (term_mob_kb_h() + term_dp(4)) : 0);
+        lv_obj_set_style_pad_top(g_win, st_h, 0);
+        lv_obj_set_style_pad_bottom(g_win, bot, 0);
+    } else {
+        lv_obj_set_style_pad_top(g_win, 0, 0);
+        lv_obj_set_style_pad_bottom(g_win, 0, 0);
+    }
+    lv_obj_update_layout(g_win);
+    if (g_scroll) {
+        lv_obj_update_layout(g_scroll);
+        lv_obj_scroll_to_y(g_scroll, LV_COORD_MAX, LV_ANIM_OFF);
+    }
+}
+
+static void term_kb_show(void) {
     if (!g_input || !g_group) return;
     lv_indev_t *kp = lv_port_get_keypad();
     if (kp) lv_indev_set_group(kp, g_group);
     lv_group_focus_obj(g_input);
+    if (mobile_shell_is_active()) {
+        if (!g_mob_kb_on) {
+            g_mob_kb_on = 1;
+            term_sync_safe_padding();
+        }
+        mobile_shell_kb_attach(g_input);
+    }
+}
+
+static void term_kb_hide_sync(void) {
+    if (!g_mob_kb_on) return;
+    g_mob_kb_on = 0;
+    term_sync_safe_padding();
+}
+
+static void term_focus_cb(lv_event_t *e) {
+    (void)e;
+    term_kb_show();
 }
 
 static void menu_hide(void) {
-    if (g_menu) lv_obj_add_flag(g_menu, LV_OBJ_FLAG_HIDDEN);
+    if (g_menu) lv_obj_set_hidden(g_menu, true);
 }
 
 static void menu_toggle(void) {
     if (!g_menu) return;
-    if (lv_obj_has_flag(g_menu, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_remove_flag(g_menu, LV_OBJ_FLAG_HIDDEN);
+    if (lv_obj_is_hidden(g_menu)) {
+        lv_obj_set_hidden(g_menu, false);
         lv_obj_move_foreground(g_menu);
     } else {
-        lv_obj_add_flag(g_menu, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(g_menu, true);
     }
 }
 
@@ -3687,19 +3849,57 @@ static void menu_item_cb(lv_event_t *e) {
     menu_hide();
     if (id == 1) term_clear();
     else if (id == 2) sh_run(g_asi, "help");
+    else if (id == 3) tab_new_cb(0);
 }
 
-static void input_ready_cb(lv_event_t *e) {
-    asi_t *asi = (asi_t *)lv_event_get_user_data(e);
-    lv_obj_t *ta = lv_event_get_target(e);
-    const char *txt = lv_textarea_get_text(ta);
+static void run_input_now(void) {
+    if (!g_input) return;
+    const char *txt = lv_textarea_get_text(g_input);
     char cmd[256];
     int i = 0;
     for (; txt[i] && i < 255; i++) cmd[i] = txt[i];
     cmd[i] = 0;
-    lv_textarea_set_text(ta, "");
+    lv_textarea_set_text(g_input, "");
     menu_hide();
-    sh_run(asi, cmd);
+    sh_run(g_asi, cmd);
+}
+
+static void input_ready_cb(lv_event_t *e) {
+    (void)e;
+    term_kb_hide_sync();
+    run_input_now();
+}
+
+static void input_cancel_cb(lv_event_t *e) {
+    (void)e;
+    term_kb_hide_sync();
+}
+
+static void mob_run_btn_cb(lv_event_t *e) {
+    (void)e;
+    run_input_now();
+}
+
+static void mob_hist_btn_cb(lv_event_t *e) {
+    (void)e;
+    if (!g_input) return;
+    if (g_hist_pos > 0) g_hist_pos--;
+    const char *h = sh_hist_at(g_hist_pos);
+    if (h) {
+        lv_textarea_set_text(g_input, h);
+        lv_textarea_set_cursor_pos(g_input, LV_TEXTAREA_CURSOR_LAST);
+    }
+}
+
+static void mob_chip_cb(lv_event_t *e) {
+    const char *cmd = (const char *)lv_event_get_user_data(e);
+    if (!cmd) return;
+    menu_hide();
+    if (str_eq(cmd, "clear")) {
+        term_clear();
+    } else {
+        sh_run(g_asi, cmd);
+    }
 }
 
 static void term_complete(lv_obj_t *ta);
@@ -3739,7 +3939,7 @@ static const char *const k_cmds[] = {
     "labtest","capstest","permtest","socktest","shelltest","grep","wc","head",
     "sort","tee","env","set","unset","history","fsck","threads","wallpaper",
     "ls","cat","rm","mv","cp","find","du","tree","stat","zip","unzip","touch","trash","cd","pwd","mkdir","editor","wf","wolfdok","theme","pkg",
-    "date","sysinfo","mem","whoami","users","adduser","passwd","kilit","ip",
+    "date","sysinfo","uname","info","neofetch","wifi","mem","whoami","users","adduser","passwd","kilit","ip",
     "dns","curl","bgfetch","update","ntp","print","jobs","lp","dmesg","syslog",
     "copy","paste","clip","notify","safemode","reboot","shutdown", 0
 };
@@ -3815,6 +4015,7 @@ static void term_complete(lv_obj_t *ta) {
 
 static void term_del_cb(lv_event_t *e) {
     (void)e;
+    if (mobile_shell_is_active()) mobile_shell_kb_hide();
     arctian_term_set_puts(0);
     if (g_pend_timer) { lv_timer_delete(g_pend_timer); g_pend_timer = 0; }
     lv_indev_t *kp = lv_port_get_keypad();
@@ -3827,22 +4028,33 @@ static void term_del_cb(lv_event_t *e) {
     g_plus_btn = 0;
     g_chev_btn = 0;
     g_tabbar = 0;
+    g_tab_scroll = 0;
+    g_chips_bar = 0;
+    g_input_bar = 0;
+    g_prompt_row = 0;
+    g_mob_kb_on = 0;
     for (int i = 0; i < TERM_TABS; i++) { g_tabbox[i] = 0; g_tabtitle[i] = 0; }
 }
 
 static lv_obj_t *mk_btn(lv_obj_t *parent, const char *sym, lv_event_cb_t cb, void *ud) {
+    int sz_w = g_mob_mode ? term_dp(40) : 30;
+    int sz_h = g_mob_mode ? term_dp(40) : 24;
     lv_obj_t *b = lv_obj_create(parent);
     lv_obj_remove_style_all(b);
-    lv_obj_set_size(b, 30, 24);
-    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_radius(b, 6, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(0x2A2A2A), LV_STATE_PRESSED);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(b, sz_w, sz_h);
+    lv_obj_set_scrollable(b, false);
+    lv_obj_set_style_radius(b, g_mob_mode ? term_dp(12) : 6, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(g_mob_mode ? 0x1E2432 : 0x2A2A2A), g_mob_mode ? 0 : LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(b, g_mob_mode ? LV_OPA_COVER : LV_OPA_COVER, g_mob_mode ? 0 : LV_STATE_PRESSED);
+    if (g_mob_mode) {
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x3B82F6), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
+    }
+    lv_obj_set_clickable(b, true);
     lv_obj_t *l = lv_label_create(b);
     lv_label_set_text(l, sym);
-    lv_obj_set_style_text_font(l, adl_font(), 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(0xB4B4B4), 0);
+    lv_obj_set_style_text_font(l, f_ui ? f_ui : adl_font(), 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(g_mob_mode ? 0xE2E8F0 : 0xB4B4B4), 0);
     lv_obj_center(l);
     if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
     return b;
@@ -3854,14 +4066,47 @@ static void tabs_redraw(void) {
     for (int i = 0; i < TERM_TABS; i++) {
         if (g_tabbox[i]) { lv_obj_delete(g_tabbox[i]); g_tabbox[i] = 0; g_tabtitle[i] = 0; }
     }
+
+    if (g_mob_mode && g_tab_scroll) {
+        for (int i = 0; i < g_tab_n; i++) {
+            lv_obj_t *tab = lv_obj_create(g_tab_scroll);
+            lv_obj_remove_style_all(tab);
+            lv_obj_set_size(tab, LV_SIZE_CONTENT, term_dp(38));
+            lv_obj_set_scrollable(tab, false);
+            lv_obj_set_clickable(tab, true);
+            lv_obj_set_style_bg_color(tab, lv_color_hex(i == g_tab ? 0x243047 : 0x161B26), 0);
+            lv_obj_set_style_bg_opa(tab, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(tab, 1, 0);
+            lv_obj_set_style_border_color(tab, lv_color_hex(i == g_tab ? 0x3B82F6 : 0x272F40), 0);
+            lv_obj_set_style_radius(tab, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_pad_hor(tab, term_dp(12), 0);
+            lv_obj_set_style_pad_column(tab, term_dp(6), 0);
+            lv_obj_set_flex_flow(tab, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(tab, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_add_event_cb(tab, tab_click_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+
+            lv_obj_t *title = lv_label_create(tab);
+            char nm[16];
+            nm[0] = '>'; nm[1] = '_'; nm[2] = ' ';
+            nm[3] = 'S'; nm[4] = (char)('1' + i); nm[5] = 0;
+            lv_label_set_text(title, nm);
+            lv_obj_set_style_text_font(title, f_chip ? f_chip : adl_font(), 0);
+            lv_obj_set_style_text_color(title, lv_color_hex(i == g_tab ? 0xF8FAFC : 0x94A3B8), 0);
+            g_tabtitle[i] = title;
+
+            g_tabbox[i] = tab;
+        }
+        return;
+    }
+
     int x = 6;
     for (int i = 0; i < g_tab_n; i++) {
         lv_obj_t *tab = lv_obj_create(g_tabbar);
         lv_obj_remove_style_all(tab);
         lv_obj_set_size(tab, 212, TERM_TAB_H - 6);
         lv_obj_set_pos(tab, x, 3);
-        lv_obj_remove_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_flag(tab, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_scrollable(tab, false);
+        lv_obj_set_clickable(tab, true);
         lv_obj_set_style_bg_color(tab, lv_color_hex(i == g_tab ? TERM_TAB_BG : 0x161616), 0);
         lv_obj_set_style_bg_opa(tab, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(tab, 8, 0);
@@ -3870,7 +4115,7 @@ static void tabs_redraw(void) {
         lv_obj_t *icon = lv_obj_create(tab);
         lv_obj_remove_style_all(icon);
         lv_obj_set_size(icon, 18, 18);
-        lv_obj_remove_flag(icon, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(icon, false);
         lv_obj_set_style_radius(icon, 5, 0);
         lv_obj_set_style_bg_color(icon, lv_color_hex(0x1E4E8C), 0);
         lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
@@ -3934,18 +4179,239 @@ static void tab_click_cb(lv_event_t *e) {
 static lv_obj_t *mk_menu_item(lv_obj_t *parent, const char *txt, intptr_t id) {
     lv_obj_t *it = lv_obj_create(parent);
     lv_obj_remove_style_all(it);
-    lv_obj_set_size(it, LV_PCT(100), 30);
-    lv_obj_remove_flag(it, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_radius(it, 6, 0);
-    lv_obj_set_style_bg_color(it, lv_color_hex(0x2A2A2A), LV_STATE_PRESSED);
+    lv_obj_set_size(it, LV_PCT(100), g_mob_mode ? term_dp(42) : 30);
+    lv_obj_set_scrollable(it, false);
+    lv_obj_set_style_radius(it, g_mob_mode ? term_dp(10) : 6, 0);
+    lv_obj_set_style_bg_color(it, lv_color_hex(0x2A3244), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(it, LV_OPA_COVER, LV_STATE_PRESSED);
-    lv_obj_add_flag(it, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(it, true);
     lv_obj_t *l = lv_label_create(it);
     lv_label_set_text(l, txt);
-    lv_obj_set_style_text_color(l, lv_color_hex(0xD8D8D8), 0);
-    lv_obj_align(l, LV_ALIGN_LEFT_MID, 8, 0);
+    if (f_ui) lv_obj_set_style_text_font(l, f_ui, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(0xE2E8F0), 0);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, g_mob_mode ? term_dp(10) : 8, 0);
     lv_obj_add_event_cb(it, menu_item_cb, LV_EVENT_CLICKED, (void *)id);
     return it;
+}
+
+static void build_mobile_shell_ui(lv_obj_t *win, int w) {
+    if (mobile_shell_is_active()) {
+        lv_obj_set_user_flag(win, 4, true);
+    }
+    lv_obj_set_flex_flow(win, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(win, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_all(win, 0, 0);
+    lv_obj_set_style_pad_row(win, 0, 0);
+    lv_obj_set_style_bg_color(win, lv_color_hex(TERM_BG), 0);
+    lv_obj_set_style_bg_opa(win, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(win, false);
+    term_sync_safe_padding();
+
+    /* 1) Ust Sekme ve Arac Cubugu */
+    lv_obj_t *bar = lv_obj_create(win);
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_size(bar, LV_PCT(100), term_dp(48));
+    lv_obj_set_scrollable(bar, false);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(0x11151E), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(bar, 1, 0);
+    lv_obj_set_style_border_color(bar, lv_color_hex(0x252C3B), 0);
+    lv_obj_set_style_pad_hor(bar, term_dp(8), 0);
+    lv_obj_set_style_pad_column(bar, term_dp(6), 0);
+    lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    g_tabbar = bar;
+
+    g_tab_scroll = lv_obj_create(bar);
+    lv_obj_remove_style_all(g_tab_scroll);
+    lv_obj_set_height(g_tab_scroll, term_dp(42));
+    lv_obj_set_flex_grow(g_tab_scroll, 1);
+    lv_obj_set_scroll_dir(g_tab_scroll, LV_DIR_HOR);
+    lv_obj_set_scrollbar_mode(g_tab_scroll, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_flex_flow(g_tab_scroll, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(g_tab_scroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(g_tab_scroll, term_dp(6), 0);
+
+    g_plus_btn = mk_btn(bar, "+", tab_new_cb, 0);
+    lv_obj_t *cls_btn = mk_btn(bar, "x", tab_close_cb, 0);
+    (void)cls_btn;
+    g_chev_btn = mk_btn(bar, "≡", chev_cb, 0);
+
+    /* 2) Kaydirilabilir Cikti Alani */
+    lv_obj_t *term = lv_obj_create(win);
+    lv_obj_remove_style_all(term);
+    lv_obj_set_width(term, LV_PCT(100));
+    lv_obj_set_flex_grow(term, 1);
+    lv_obj_set_scrollable(term, true);
+    lv_obj_set_clickable(term, true);
+    lv_obj_set_style_bg_color(term, lv_color_hex(TERM_BG), 0);
+    lv_obj_set_style_bg_opa(term, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(term, term_dp(12), 0);
+    lv_obj_set_scroll_dir(term, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(term, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_flex_flow(term, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(term, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_add_event_cb(term, term_focus_cb, LV_EVENT_CLICKED, 0);
+    g_scroll = term;
+
+    g_out_label = lv_label_create(term);
+    lv_label_set_text(g_out_label, "");
+    lv_label_set_long_mode(g_out_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(g_out_label, LV_PCT(100));
+    lv_obj_set_style_text_color(g_out_label, lv_color_hex(0xE2E8F0), 0);
+    if (f_term) lv_obj_set_style_text_font(g_out_label, f_term, 0);
+    lv_obj_set_clickable(g_out_label, true);
+    lv_obj_add_event_cb(g_out_label, term_focus_cb, LV_EVENT_CLICKED, 0);
+
+    /* 3) Hizli Komut Seridi (Quick-Command Chips) */
+    g_chips_bar = lv_obj_create(win);
+    lv_obj_remove_style_all(g_chips_bar);
+    lv_obj_set_size(g_chips_bar, LV_PCT(100), term_dp(48));
+    lv_obj_set_style_bg_color(g_chips_bar, lv_color_hex(0x11151E), 0);
+    lv_obj_set_style_bg_opa(g_chips_bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(g_chips_bar, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(g_chips_bar, 1, 0);
+    lv_obj_set_style_border_color(g_chips_bar, lv_color_hex(0x222938), 0);
+    lv_obj_set_scroll_dir(g_chips_bar, LV_DIR_HOR);
+    lv_obj_set_scrollbar_mode(g_chips_bar, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_flex_flow(g_chips_bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(g_chips_bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(g_chips_bar, term_dp(10), 0);
+    lv_obj_set_style_pad_column(g_chips_bar, term_dp(8), 0);
+
+    static const char *const k_chips[] = {
+        "ls", "uname -a", "wifi", "info", "clear", "ps", "mem", "help", 0
+    };
+    for (int i = 0; k_chips[i]; i++) {
+        lv_obj_t *ch = lv_button_create(g_chips_bar);
+        lv_obj_set_size(ch, LV_SIZE_CONTENT, term_dp(36));
+        lv_obj_set_style_min_height(ch, 40, 0);
+        lv_obj_set_style_radius(ch, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(ch, lv_color_hex(0x1C2333), 0);
+        lv_obj_set_style_bg_color(ch, lv_color_hex(0x3B82F6), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(ch, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(ch, 1, 0);
+        lv_obj_set_style_border_color(ch, lv_color_hex(0x303A52), 0);
+        lv_obj_set_style_shadow_width(ch, 0, 0);
+        lv_obj_set_style_pad_hor(ch, term_dp(14), 0);
+        lv_obj_set_style_pad_ver(ch, 0, 0);
+        lv_obj_t *cl = lv_label_create(ch);
+        lv_label_set_text(cl, k_chips[i]);
+        lv_obj_set_style_text_color(cl, lv_color_hex(0xE2E8F0), 0);
+        if (f_chip) lv_obj_set_style_text_font(cl, f_chip, 0);
+        lv_obj_center(cl);
+        lv_obj_add_event_cb(ch, mob_chip_cb, LV_EVENT_CLICKED, (void *)k_chips[i]);
+    }
+
+    /* 4) Dokunmatik Komut Giris Cubugu */
+    g_input_bar = lv_obj_create(win);
+    lv_obj_remove_style_all(g_input_bar);
+    lv_obj_set_size(g_input_bar, LV_PCT(100), term_dp(52));
+    lv_obj_set_scrollable(g_input_bar, false);
+    lv_obj_set_clickable(g_input_bar, true);
+    lv_obj_set_style_bg_color(g_input_bar, lv_color_hex(0x141822), 0);
+    lv_obj_set_style_bg_opa(g_input_bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(g_input_bar, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(g_input_bar, 1, 0);
+    lv_obj_set_style_border_color(g_input_bar, lv_color_hex(0x252C3B), 0);
+    lv_obj_set_style_pad_hor(g_input_bar, term_dp(10), 0);
+    lv_obj_set_style_pad_column(g_input_bar, term_dp(6), 0);
+    lv_obj_set_flex_flow(g_input_bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(g_input_bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_event_cb(g_input_bar, term_focus_cb, LV_EVENT_CLICKED, 0);
+
+    lv_obj_t *pill = lv_obj_create(g_input_bar);
+    lv_obj_remove_style_all(pill);
+    lv_obj_set_height(pill, term_dp(40));
+    lv_obj_set_flex_grow(pill, 1);
+    lv_obj_set_scrollable(pill, false);
+    lv_obj_set_clickable(pill, true);
+    lv_obj_set_style_radius(pill, term_dp(14), 0);
+    lv_obj_set_style_bg_color(pill, lv_color_hex(0x0B0D12), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pill, 1, 0);
+    lv_obj_set_style_border_color(pill, lv_color_hex(0x2E374B), 0);
+    lv_obj_set_style_pad_hor(pill, term_dp(10), 0);
+    lv_obj_set_style_pad_column(pill, term_dp(6), 0);
+    lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_event_cb(pill, term_focus_cb, LV_EVENT_CLICKED, 0);
+
+    lv_obj_t *pr = lv_label_create(pill);
+    lv_label_set_text(pr, ">");
+    lv_obj_set_style_text_color(pr, lv_color_hex(0x38BDF8), 0);
+    if (f_term) lv_obj_set_style_text_font(pr, f_term, 0);
+
+    g_input = lv_textarea_create(pill);
+    lv_textarea_set_one_line(g_input, true);
+    lv_obj_set_flex_grow(g_input, 1);
+    lv_obj_set_height(g_input, term_dp(34));
+    lv_obj_set_scrollable(g_input, false);
+    lv_obj_set_style_bg_opa(g_input, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(g_input, 0, 0);
+    lv_obj_set_style_pad_ver(g_input, term_dp(6), 0);
+    lv_obj_set_style_pad_hor(g_input, 0, 0);
+    lv_obj_set_style_text_color(g_input, lv_color_hex(0xF8FAFC), 0);
+    if (f_term) lv_obj_set_style_text_font(g_input, f_term, 0);
+    lv_obj_set_style_text_color(g_input, lv_color_hex(0x64748B), LV_PART_TEXTAREA_PLACEHOLDER);
+    if (f_term) lv_obj_set_style_text_font(g_input, f_term, LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_textarea_set_placeholder_text(g_input, "Komut yaz (dokun)...");
+    lv_obj_add_event_cb(g_input, input_ready_cb, LV_EVENT_READY, g_asi);
+    lv_obj_add_event_cb(g_input, input_cancel_cb, LV_EVENT_CANCEL, 0);
+    lv_obj_add_event_cb(g_input, input_cancel_cb, LV_EVENT_DEFOCUSED, 0);
+    lv_obj_add_event_cb(g_input, term_focus_cb, LV_EVENT_CLICKED, 0);
+    lv_obj_add_event_cb(g_input, input_key_cb, LV_EVENT_KEY, 0);
+
+    lv_obj_t *hbtn = lv_button_create(g_input_bar);
+    lv_obj_set_size(hbtn, term_dp(40), term_dp(40));
+    lv_obj_set_style_radius(hbtn, term_dp(12), 0);
+    lv_obj_set_style_bg_color(hbtn, lv_color_hex(0x1E2536), 0);
+    lv_obj_set_style_bg_color(hbtn, lv_color_hex(0x3B82F6), LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(hbtn, 1, 0);
+    lv_obj_set_style_border_color(hbtn, lv_color_hex(0x303A52), 0);
+    lv_obj_set_style_shadow_width(hbtn, 0, 0);
+    lv_obj_set_style_pad_all(hbtn, 0, 0);
+    lv_obj_t *hl = lv_label_create(hbtn);
+    lv_label_set_text(hl, "↑");
+    lv_obj_set_style_text_color(hl, lv_color_hex(0xE2E8F0), 0);
+    if (f_ui) lv_obj_set_style_text_font(hl, f_ui, 0);
+    lv_obj_center(hl);
+    lv_obj_add_event_cb(hbtn, mob_hist_btn_cb, LV_EVENT_CLICKED, 0);
+
+    lv_obj_t *rbtn = lv_button_create(g_input_bar);
+    lv_obj_set_size(rbtn, term_dp(44), term_dp(40));
+    lv_obj_set_style_radius(rbtn, term_dp(12), 0);
+    lv_obj_set_style_bg_color(rbtn, lv_color_hex(0x3B82F6), 0);
+    lv_obj_set_style_border_width(rbtn, 0, 0);
+    lv_obj_set_style_shadow_width(rbtn, 0, 0);
+    lv_obj_set_style_pad_all(rbtn, 0, 0);
+    lv_obj_t *rl = lv_label_create(rbtn);
+    lv_label_set_text(rl, "↵");
+    lv_obj_set_style_text_color(rl, lv_color_hex(0xFFFFFF), 0);
+    if (f_ui) lv_obj_set_style_text_font(rl, f_ui, 0);
+    lv_obj_center(rl);
+    lv_obj_add_event_cb(rbtn, mob_run_btn_cb, LV_EVENT_CLICKED, 0);
+
+    /* Acilir Menu */
+    int st_h = mobile_shell_is_active() ? mobile_shell_status_h() : 0;
+    g_menu = lv_obj_create(win);
+    lv_obj_remove_style_all(g_menu);
+    lv_obj_set_ignore_layout(g_menu, true);
+    lv_obj_set_size(g_menu, term_dp(188), LV_SIZE_CONTENT);
+    lv_obj_set_pos(g_menu, w - term_dp(198), st_h + term_dp(52));
+    lv_obj_set_style_bg_color(g_menu, lv_color_hex(0x181D29), 0);
+    lv_obj_set_style_bg_opa(g_menu, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g_menu, term_dp(14), 0);
+    lv_obj_set_style_border_width(g_menu, 1, 0);
+    lv_obj_set_style_border_color(g_menu, lv_color_hex(0x2F394D), 0);
+    lv_obj_set_style_pad_all(g_menu, term_dp(6), 0);
+    lv_obj_set_style_pad_row(g_menu, term_dp(4), 0);
+    lv_obj_set_flex_flow(g_menu, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_hidden(g_menu, true);
+    mk_menu_item(g_menu, "Yeni sekme", 3);
+    mk_menu_item(g_menu, "Ekranı temizle", 1);
+    mk_menu_item(g_menu, "Yardım (help)", 2);
 }
 
 static void build_tabbar(lv_obj_t *win, int w) {
@@ -3953,7 +4419,7 @@ static void build_tabbar(lv_obj_t *win, int w) {
     lv_obj_remove_style_all(bar);
     lv_obj_set_size(bar, w, TERM_TAB_H);
     lv_obj_set_pos(bar, 0, 0);
-    lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(bar, false);
     lv_obj_set_style_bg_color(bar, lv_color_hex(TERM_BAR_BG), 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_BOTTOM, 0);
@@ -3978,7 +4444,7 @@ static void build_tabbar(lv_obj_t *win, int w) {
     lv_obj_set_style_pad_all(g_menu, 6, 0);
     lv_obj_set_style_pad_row(g_menu, 4, 0);
     lv_obj_set_flex_flow(g_menu, LV_FLEX_FLOW_COLUMN);
-    lv_obj_add_flag(g_menu, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_menu, true);
     mk_menu_item(g_menu, "Yeni oturum", 1);
     mk_menu_item(g_menu, "Yardim", 2);
 }
@@ -3991,7 +4457,7 @@ static void build_term(lv_obj_t *win, int w, int h) {
     lv_obj_remove_style_all(term);
     lv_obj_set_size(term, w, h - TERM_TAB_H);
     lv_obj_set_pos(term, 0, TERM_TAB_H);
-    lv_obj_add_flag(term, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(term, true);
     lv_obj_set_style_bg_color(term, lv_color_hex(TERM_BG), 0);
     lv_obj_set_style_bg_opa(term, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(term, 10, 0);
@@ -4012,12 +4478,13 @@ static void build_term(lv_obj_t *win, int w, int h) {
     lv_obj_t *row = lv_obj_create(term);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, LV_PCT(100), lh + 6);
-    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(row, false);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_all(row, 0, 0);
     lv_obj_set_style_pad_column(row, 6, 0);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    g_prompt_row = row;
 
     lv_obj_t *pr = lv_label_create(row);
     lv_label_set_text(pr, "arctian>");
@@ -4028,7 +4495,7 @@ static void build_term(lv_obj_t *win, int w, int h) {
     lv_textarea_set_one_line(g_input, true);
     lv_obj_set_flex_grow(g_input, 1);
     lv_obj_set_height(g_input, lh + 4);
-    lv_obj_remove_flag(g_input, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(g_input, false);
     lv_obj_set_style_bg_opa(g_input, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_input, 0, 0);
     lv_obj_set_style_pad_all(g_input, 0, 0);
@@ -4045,11 +4512,71 @@ static void build_term(lv_obj_t *win, int w, int h) {
     lv_obj_add_event_cb(g_input, input_key_cb, LV_EVENT_KEY, 0);
 }
 
+static void term_rebuild_ui(void) {
+    if (!g_win) return;
+    tabs_sync();
+    g_input = 0; g_out_label = 0; g_scroll = 0; g_menu = 0;
+    g_plus_btn = 0; g_chev_btn = 0; g_tabbar = 0; g_tab_scroll = 0;
+    g_chips_bar = 0; g_input_bar = 0; g_prompt_row = 0;
+    for (int i = 0; i < TERM_TABS; i++) { g_tabbox[i] = 0; g_tabtitle[i] = 0; }
+
+    lv_obj_clean(g_win);
+    lv_obj_update_layout(g_win);
+    int w = lv_obj_get_width(g_win);
+    int h = lv_obj_get_height(g_win);
+    if (w < 260 && g_asi && g_asi->gfx && g_asi->gfx->width)  w = g_asi->gfx->width();
+    if (h < 160 && g_asi && g_asi->gfx && g_asi->gfx->height) h = g_asi->gfx->height();
+    if (w < 260) w = 480;
+    if (h < 160) h = 800;
+
+    g_mob_mode = term_is_mobile();
+    g_last_w = w;
+    g_last_h = h;
+    term_apply_fonts(g_mob_mode);
+
+    if (g_mob_mode) {
+        build_mobile_shell_ui(g_win, w);
+    } else {
+        lv_obj_set_layout(g_win, 0);
+        lv_obj_set_style_pad_all(g_win, 0, 0);
+        build_tabbar(g_win, w);
+        build_term(g_win, w, h);
+    }
+
+    tabs_redraw();
+    if (!g_group) g_group = lv_group_create();
+    lv_group_remove_all_objs(g_group);
+    if (g_input) {
+        lv_group_add_obj(g_group, g_input);
+        if (g_tabs[g_tab].draft[0]) lv_textarea_set_text(g_input, g_tabs[g_tab].draft);
+    }
+    if (!g_mob_mode) {
+        lv_indev_t *kp = lv_port_get_keypad();
+        if (kp) lv_indev_set_group(kp, g_group);
+        if (g_input) lv_group_focus_obj(g_input);
+    }
+    term_flush();
+}
+
 static void term_relayout(lv_obj_t *win) {
     if (!win) return;
+    lv_obj_update_layout(win);
     int w = lv_obj_get_width(win);
     int h = lv_obj_get_height(win);
     if (w < 260 || h < 160) return;
+    int mob = term_is_mobile();
+    if (mob != g_mob_mode || (mob && (w != g_last_w || h != g_last_h))) {
+        term_rebuild_ui();
+        return;
+    }
+    if (g_mob_mode) {
+        term_sync_safe_padding();
+        if (g_menu) {
+            int st_h = mobile_shell_is_active() ? mobile_shell_status_h() : 0;
+            lv_obj_set_pos(g_menu, w - term_dp(198), st_h + term_dp(52));
+        }
+        return;
+    }
     if (g_tabbar) lv_obj_set_size(g_tabbar, w, TERM_TAB_H);
     if (g_plus_btn) lv_obj_align(g_plus_btn, LV_ALIGN_RIGHT_MID, -70, 0);
     if (g_chev_btn) lv_obj_align(g_chev_btn, LV_ALIGN_RIGHT_MID, -36, 0);
@@ -4073,6 +4600,7 @@ void app_entry(lv_obj_t *win, asi_t *asi) {
     g_cap_on = 0;
     g_cap_len = 0;
     g_stdin = 0;
+    g_mob_kb_on = 0;
 
     const char *cu = arctian_auth_current();
     if (cu && cu[0]) {
@@ -4088,15 +4616,6 @@ void app_entry(lv_obj_t *win, asi_t *asi) {
     sh_env_init();
     sh_hist_load();   /* kalici komut gecmisi */
 
-    lv_obj_update_layout(win);
-    int w = lv_obj_get_width(win);
-    int h = lv_obj_get_height(win);
-    if (w < 260) w = 556;
-    if (h < 160) h = 338;
-
-    build_tabbar(win, w);
-    build_term(win, w, h);
-
     /* Ilk sekme: calisma dizini C:/.      */
     for (int i = 0; i < TERM_TABS; i++) {
         g_tabs[i].used = 0;
@@ -4108,18 +4627,12 @@ void app_entry(lv_obj_t *win, asi_t *asi) {
     g_tabs[0].used = 1;
     cstr_copy(g_tabs[0].cwd, sizeof(g_tabs[0].cwd), "C:/");
     cstr_copy(g_cwd, sizeof(g_cwd), "C:/");
-    tabs_redraw();
+
+    term_rebuild_ui();
 
     arctian_shell_set_relayout(win, term_relayout);
     lv_obj_add_event_cb(win, term_del_cb, LV_EVENT_DELETE, 0);
     lv_obj_add_event_cb(win, term_focus_cb, LV_EVENT_CLICKED, 0);
-
-    if (!g_group) g_group = lv_group_create();
-    lv_group_remove_all_objs(g_group);
-    lv_group_add_obj(g_group, g_input);
-    lv_indev_t *kp = lv_port_get_keypad();
-    if (kp) lv_indev_set_group(kp, g_group);
-    lv_group_focus_obj(g_input);
 
     term_puts("Arctian Terminal\n");
     term_puts("Tum sistem terminalden yonetilir. Komutlar icin: help\n\n");

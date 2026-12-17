@@ -71,6 +71,11 @@ void mobile_shell_hw_event(int ev);
 /* USB hata ayiklama baglantisi guvenlik onay penceresi (thread-safe). */
 void mobile_shell_usb_auth_request(const char *host_id, const char *host_name);
 
+/* Global ekran klavyesi (Arctian OS Mobile). */
+void mobile_shell_kb_attach(lv_obj_t *ta);
+void mobile_shell_kb_hide(void);
+void mobile_shell_on_obj_event(lv_obj_t *obj, lv_event_code_t code);
+
 /* Verilen .wlf paketini (/apps dizininden) dogrudan mobil kabuktan baslatir. */
 int  wlf_launch_path(const char *path);
 int  launch_wlf(const char *path);

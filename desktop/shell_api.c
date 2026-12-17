@@ -280,6 +280,11 @@ void lock_hide_desktop(int hide) {
 void rebuild_desktop_ui(void) {
     if (g_icon_layer) { lv_obj_delete(g_icon_layer); g_icon_layer = 0; }
     g_dicon_count = 0;
+#ifdef ARCTIAN_MOBILE_BUILD
+    return;
+#else
+    if (mobile_shell_is_active()) return;
+#endif
     build_desktop_icons();
     /* Ikon katmani duvar kagidinin HEMEN ustune tasinir (diger her seyin
      * altinda kalir). Sabit indek kullanilamaz: rebuild_shell_ui() sonunda
@@ -297,6 +302,11 @@ void rebuild_desktop_ui(void) {
 
 void rebuild_menu_ui(void) {
     if (g_start_menu) { lv_obj_delete(g_start_menu); g_start_menu = 0; }
+#ifdef ARCTIAN_MOBILE_BUILD
+    return;
+#else
+    if (mobile_shell_is_active()) return;
+#endif
     g_clock_last_sec = -1;
     build_start_menu(lv_screen_active());
     for (int i = 0; i < MAX_WINS; i++)

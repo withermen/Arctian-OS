@@ -502,9 +502,17 @@ extern lv_result_t __real_lv_obj_send_event(lv_obj_t *obj,
 lv_result_t __wrap_lv_obj_send_event(lv_obj_t *obj,
                                      lv_event_code_t event_code,
                                      void *param) {
+    static int in_hook = 0;
     int mine = perm_begin_obj(obj);
     lv_result_t r = __real_lv_obj_send_event(obj, event_code, param);
     if (mine) perm_end_obj();
+    if (!in_hook && mobile_shell_is_active()) {
+        if (r == LV_RESULT_OK || event_code == LV_EVENT_DELETE) {
+            in_hook = 1;
+            mobile_shell_on_obj_event(obj, event_code);
+            in_hook = 0;
+        }
+    }
     return r;
 }
 
