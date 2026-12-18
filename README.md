@@ -141,7 +141,7 @@ Windows üzerinde WSL Debian kullanarak `x86_64` derlemek için [`build.bat`](bu
 - [CHANGELOG.md](CHANGELOG.md) — tüm sürüm geçmişi
 - [sdk/README.md](sdk/README.md) — `libWolf` ve `wf` CLI rehberi
 
-**Bilinen teknik sınırlar:** `BOOTX64.EFI` imzasız olduğu için gerçek UEFI donanımda Secure Boot kapalı olmalıdır; `firefox.wlf` ISO boyutunu büyütmemek için gerektiğinde `wf install firefox` ile kurulur; Intel `iwl_ax201` kablosuz yolu gerçek donanımda ek doğrulama gerektirir; Release ISO'su canlı masaüstü yerine kurulum sihirbazına açılır (`make debug` ile doğrudan masaüstü test edilebilir); MT6580 mobil imajı SIM/hücresel modem ve kamera olmadan çalışır.
+**Bilinen teknik sınırlar:** Gerçek UEFI Secure Boot donanımında ISO içindeki `ARCTIAN_MOK.der` sertifikası tek seferlik MOK olarak kaydedilebilir; Intel `iwl_ax201` kablosuz yolu gerçek donanımda ek doğrulama gerektirir; Release ISO'su canlı masaüstü yerine kurulum sihirbazına açılır (`make debug` ile doğrudan masaüstü test edilebilir); MT6580 mobil imajı SIM/hücresel modem ve kamera olmadan çalışır.
 
 ---
 

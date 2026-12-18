@@ -16,6 +16,13 @@ rsync -a --delete \
   "$SRC/" "$DST/"
 cd "$DST"
 rm -f /tmp/GMfifo*
+if [ -d "$SRC/build/wlf" ]; then
+  mkdir -p build/wlf
+  cp -f "$SRC/build/wlf/"*.wlf build/wlf/ 2>/dev/null || true
+fi
+if [ -f "$SRC/build/firefox.wlf" ]; then
+  cp -f "$SRC/build/firefox.wlf" build/firefox.wlf
+fi
 make -j4 efi
 make -j4 pack
 mkdir -p "$SRC/build" "$SRC/build/uefi"

@@ -498,8 +498,8 @@ static void br_relayout(lv_obj_t *win) {
     if (w < 240) w = 480;
     if (h < 200) h = 700;
 
-    int top_pad = 0;
-    int bot_pad = 0;
+    int top_pad = mobile_shell_is_active() ? mobile_shell_status_h() : 0;
+    int bot_pad = mobile_shell_is_active() ? mobile_shell_nav_h() : 0;
 
     lv_obj_set_pos(br->root, 0, top_pad);
     lv_obj_set_size(br->root, w, h - top_pad - bot_pad);
@@ -861,20 +861,20 @@ static lv_obj_t *br_make_nav_btn(lv_obj_t *parent, const char *txt, lv_event_cb_
 static int desktop_webkit_present(asi_t *asi) {
     if (!asi || !asi->fs) return 0;
     asi_stat_t wst;
-    if (asi->fs->stat && asi->fs->stat("C:/webkit.elf", &wst) == 0 &&
+    if (asi->fs->stat && asi->fs->stat("C:/webkit.wlf", &wst) == 0 &&
         !wst.is_dir && wst.size >= 64u)
         return 1;
-    if (asi->fs->find && asi->fs->find(0, "C:/webkit.elf") != 0)
+    if (asi->fs->find && asi->fs->find(0, "C:/webkit.wlf") != 0)
         return 1;
     return 0;
 }
 
 void app_entry(lv_obj_t *win, asi_t *asi) {
 #if !defined(__linux__)
-    /* Desktop / Ring-3 WPE WebKit path (x86_64 / aarch64) */
+    /* Desktop / Ring-3 WPE WebKit path (x86_64 / aarch64) — .wlf only */
     if (asi && asi->posix && asi->posix->spawn_elf_path && desktop_webkit_present(asi)) {
-        char *wk_argv[2] = { "/webkit.elf", 0 };
-        if (asi->posix->spawn_elf_path("/webkit.elf", wk_argv, 1) >= 0) {
+        char *wk_argv[2] = { "/webkit.wlf", 0 };
+        if (asi->posix->spawn_elf_path("/webkit.wlf", wk_argv, 1) >= 0) {
             lv_obj_t *ok = lv_label_create(win);
             lv_label_set_text(ok, "Arctian Tarayıcısı başlatılıyor...");
             lv_obj_set_style_text_color(ok, lv_color_hex(ADL_TEXT), 0);
@@ -897,6 +897,9 @@ void app_entry(lv_obj_t *win, asi_t *asi) {
     g_br = br;
 
     lv_obj_set_scrollable(win, false);
+    if (mobile_shell_is_active()) {
+        lv_obj_set_user_flag(win, 4, true);
+    }
 
     br->root = lv_obj_create(win);
     lv_obj_remove_style_all(br->root);

@@ -210,7 +210,7 @@ KP_OBJS      = $(patsubst %.c,$(BUILD)/%.o,$(KP_C)) $(patsubst %.S,$(BUILD)/%.o,
 DESKTOP_OBJS = $(patsubst %.c,$(BUILD)/%.o,$(DESKTOP_C)) $(patsubst %.c,$(BUILD)/%.o,$(LVGL_C)) $(ASSET_OBJS) $(APP_OBJS) $(APPS_REG_OBJ) $(RECOVER_OBJ)
 
 .PHONY: all boot main_kernel install kernel_plus desktop pack qemu qemu-iso clean FORCE \
-        efi test-uefi test-isolation test-smp
+        efi verify-efi test-uefi test-isolation test-smp
 
 all: pack
 
@@ -376,6 +376,9 @@ UEFI_OBJS  = $(patsubst $(UEFI_DIR)/%.c,$(BUILD)/uefi/%.o,$(UEFI_SRCS)) \
              $(patsubst $(UEFI_DIR)/%.asm,$(BUILD)/uefi/%.o,$(UEFI_ASMS))
 UEFI_EFI   = $(OUT_DIR)/uefi/BOOTX64.EFI
 UEFI_CFLAGS = $(COMMON) -mabi=ms -fshort-wchar -I$(UEFI_DIR) -Iinclude/arctian
+MOK_KEY    ?= certs/arctian_mok.key
+MOK_CERT   ?= certs/arctian_mok.crt
+MOK_DER    ?= certs/arctian_mok.der
 
 $(BUILD)/uefi/%.o: $(UEFI_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -387,7 +390,10 @@ $(BUILD)/uefi/%.o: $(UEFI_DIR)/%.asm
 
 efi: $(UEFI_EFI)
 
-$(UEFI_EFI): $(UEFI_OBJS) $(UEFI_DIR)/linker.ld
+verify-efi: $(UEFI_EFI)
+	python3 tools/pe_sign.py --verify --in $(UEFI_EFI) --cert $(MOK_CERT)
+
+$(UEFI_EFI): $(UEFI_OBJS) $(UEFI_DIR)/linker.ld tools/pe_sign.py
 	@if [ -z "$(strip $(UEFI_OBJS))" ]; then \
 	    echo "HATA: $(UEFI_DIR)/*.c bulunamadi (S1 hatti henuz dosya eklemedi)"; \
 	    exit 1; \
@@ -395,6 +401,14 @@ $(UEFI_EFI): $(UEFI_OBJS) $(UEFI_DIR)/linker.ld
 	@mkdir -p $(dir $@)
 	$(LD) -m i386pep -nostdlib --image-base=0x400000 --subsystem 10 \
 	    -T $(UEFI_DIR)/linker.ld -o $@ $(UEFI_OBJS)
+	@if [ -f "$(MOK_KEY)" ] && [ -f "$(MOK_CERT)" ]; then \
+	    python3 tools/pe_sign.py --in $@ --out $@ --key "$(MOK_KEY)" --cert "$(MOK_CERT)"; \
+	elif [ "$(ARCTIAN_REQUIRE_EFI_SIGN)" = "1" ]; then \
+	    echo "HATA: UEFI imzalama anahtari bulunamadi ($(MOK_KEY) / $(MOK_CERT))"; \
+	    exit 1; \
+	else \
+	    echo "UYARI: $(MOK_KEY) veya $(MOK_CERT) bulunamadi; $@ imzasiz birakildi"; \
+	fi
 
 # --- AP trampoline (S6, SMP) ----------------------------------------------
 # 16-bit gercek mod blob'u; apboot.c icine .incbin ile gomulur. Yol sabit

@@ -294,7 +294,6 @@ def build_iso(cfg, stage2, main_kernel, module_payloads, img_bytes=b"", hd_boot=
         ("FETCH.WLF",    "build/wlf/fetch.wlf"),
         ("RAYCAST.WLF",  "build/wlf/raycaster.wlf"),
         ("GL_CUBE.WLF",  "build/wlf/gl_cube.wlf"),
-        ("FIREFOX.WLF",  "build/wlf/firefox.wlf"),
         ("SOBRERIVE.WLF", "build/wlf/sobrerive.wlf"),
         ("DOOM1.WAD",    "sdk/doom/assets/doom1.wad"),
     ]
@@ -302,6 +301,26 @@ def build_iso(cfg, stage2, main_kernel, module_payloads, img_bytes=b"", hd_boot=
         if os.path.isfile(src_path):
             shutil.copyfile(src_path, os.path.join(iso_root, iso_name))
             bundled.append((iso_name, os.path.getsize(src_path)))
+
+    firefox_src = _find_optional_file(
+        "ARCTIAN_FIREFOX_WLF",
+        [
+            "build/wlf/firefox.wlf",
+            "build/firefox.wlf",
+            "sdk/firefox/firefox.wlf",
+            "apps/firefox.wlf",
+            "store/packages/firefox.wlf",
+            "store/public/firefox.wlf",
+        ],
+    )
+    if firefox_src:
+        shutil.copyfile(firefox_src, os.path.join(iso_root, "FIREFOX.WLF"))
+        bundled.append(("FIREFOX.WLF", os.path.getsize(firefox_src)))
+
+    mok_der_src = _find_optional_file("ARCTIAN_MOK_DER", ["certs/arctian_mok.der"])
+    if mok_der_src:
+        shutil.copyfile(mok_der_src, os.path.join(iso_root, "ARCTIAN_MOK.der"))
+        bundled.append(("ARCTIAN_MOK.der", os.path.getsize(mok_der_src)))
 
     # Hibrit BIOS + UEFI (Cift El Torito + ISOHybrid MBR/GPT)
     bootx64_src = _find_optional_file("ARCTIAN_UEFI_EFI", ["build/uefi/BOOTX64.EFI"])
@@ -323,12 +342,17 @@ def build_iso(cfg, stage2, main_kernel, module_payloads, img_bytes=b"", hd_boot=
             src_p = os.path.join(iso_root, fname)
             if os.path.isfile(src_p):
                 esp_mods.append((src_p, f"::/{fname.upper()}"))
+        if mok_der_src:
+            esp_mods.append((mok_der_src, "::/ARCTIAN_MOK.der"))
+            esp_mods.append((mok_der_src, "::/EFI/ARCTIAN/ARCTIAN_MOK.der"))
         efi_bytes = build_efi_esp_img(bootx64_src, kelf_src, efi_img_path, esp_mods)
         os.makedirs(os.path.join(iso_root, "EFI", "BOOT"), exist_ok=True)
         os.makedirs(os.path.join(iso_root, "EFI", "ARCTIAN"), exist_ok=True)
         shutil.copyfile(bootx64_src, os.path.join(iso_root, "EFI", "BOOT", "BOOTX64.EFI"))
         shutil.copyfile(bootx64_src, os.path.join(iso_root, "EFI", "ARCTIAN", "BOOTX64.EFI"))
         shutil.copyfile(kelf_src, os.path.join(iso_root, "EFI", "ARCTIAN", "KERNEL.ELF"))
+        if mok_der_src:
+            shutil.copyfile(mok_der_src, os.path.join(iso_root, "EFI", "ARCTIAN", "ARCTIAN_MOK.der"))
         with open(os.path.join(iso_root, "EFI", "ARCTIAN", "LIVECD"), "wb") as lf:
             lf.write(b"LIVE")
         # Kok ISO9660 dizinine de kopyala ki installer.c (iso9660_find) ESP'ye kurabilsin

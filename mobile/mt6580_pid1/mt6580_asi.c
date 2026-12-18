@@ -2164,6 +2164,35 @@ static void mt_wmt_fill_patch_info(mtk_wmt_patch_info_t *pinfo) {
     mt_strcpy(pinfo->patchName, sizeof(pinfo->patchName), mt_wmt_select_patch_name());
 }
 
+static int mt_wmt_send_all_patches(int fd) {
+    int has_1_1 = mt_path_exists("/vendor/firmware/ROMv2_lm_patch_1_1_hdr.bin") ||
+                  mt_path_exists("/lib/firmware/ROMv2_lm_patch_1_1_hdr.bin");
+    int has_1_0 = mt_path_exists("/vendor/firmware/ROMv2_lm_patch_1_0_hdr.bin") ||
+                  mt_path_exists("/lib/firmware/ROMv2_lm_patch_1_0_hdr.bin");
+    int total = (has_1_1 && has_1_0) ? 2 : 1;
+    int pnum_rc = ioctl(fd, MTK_WMT_IOCTL_SET_PATCH_NUM, (unsigned long)total);
+    int pinfo_rc = 0;
+    if (total == 2) {
+        mtk_wmt_patch_info_t p1, p2;
+        memset(&p1, 0, sizeof(p1));
+        p1.dowloadSeq = 1;
+        mt_strcpy(p1.patchName, sizeof(p1.patchName), "ROMv2_lm_patch_1_0_hdr.bin");
+        int r1 = ioctl(fd, MTK_WMT_IOCTL_SET_PATCH_INFO, &p1);
+        memset(&p2, 0, sizeof(p2));
+        p2.dowloadSeq = 2;
+        mt_strcpy(p2.patchName, sizeof(p2.patchName), "ROMv2_lm_patch_1_1_hdr.bin");
+        int r2 = ioctl(fd, MTK_WMT_IOCTL_SET_PATCH_INFO, &p2);
+        pinfo_rc = (r1 == 0 && r2 == 0) ? 0 : -1;
+        mt_logf("wmt_launcher: 2-part patch SET_PATCH_NUM(2)=%d p1(1_0)=%d p2(1_1)=%d\n", pnum_rc, r1, r2);
+    } else {
+        mtk_wmt_patch_info_t pinfo;
+        mt_wmt_fill_patch_info(&pinfo);
+        pinfo_rc = ioctl(fd, MTK_WMT_IOCTL_SET_PATCH_INFO, &pinfo);
+        mt_logf("wmt_launcher: 1-part patch SET_PATCH_NUM(1)=%d pinfo=%d\n", pnum_rc, pinfo_rc);
+    }
+    return (pnum_rc == 0 && pinfo_rc == 0) ? 0 : -1;
+}
+
 static void *mt_wmt_launcher_thread(void *arg) {
     (void)arg;
     mt_log_raw("wmt_launcher: daemon thread started on /dev/stpwmt\n");
@@ -2199,12 +2228,7 @@ static void *mt_wmt_launcher_thread(void *arg) {
         mt_logf("wmt_launcher: rx ul_cmd='%s'\n", cmd);
 
         if (strncmp(cmd, "srh_patch", 9) == 0) {
-            int pnum_rc = ioctl(fd, MTK_WMT_IOCTL_SET_PATCH_NUM, (unsigned long)1);
-            mtk_wmt_patch_info_t pinfo;
-            mt_wmt_fill_patch_info(&pinfo);
-            int pinfo_rc = ioctl(fd, MTK_WMT_IOCTL_SET_PATCH_INFO, &pinfo);
-            mt_logf("wmt_launcher: srh_patch -> SET_PATCH_NUM rc=%d SET_PATCH_INFO rc=%d\n",
-                    pnum_rc, pinfo_rc);
+            (void)mt_wmt_send_all_patches(fd);
         }
         ssize_t wr = write(fd, "ok", 2);
         mt_logf("wmt_launcher: tx 'ok' for '%s' -> wr=%d errno=%d\n",
@@ -2300,15 +2324,16 @@ static int mt_wmt_launcher_init(void) {
     mt_logf("wmt_launcher: WMT_CFG_NAME('%s') -> rc=%d errno=%d\n",
             cfg_name, cfg_rc, (cfg_rc < 0) ? errno : 0);
 
-    /* wmt_lib_set_hif checks (arg & 0xf)==4 (BTIF) and ((arg>>4)&0xf) in {1,2} */
-    unsigned long stp_mode = (1UL << 4) | 4UL;
+    /* wmt_lib_set_hif: (arg & 0xf)==3 is BTIF (STP_BTIF_IF_TX=2), 4 is SDIO, 1 is UART!
+     * ((arg>>4)&0xf) in {1=MANDATORY, 2=FULL}. MT6580 SoC uses BTIF FULL (0x23) or MANDATORY (0x13). */
+    unsigned long stp_mode = (2UL << 4) | 3UL;
     int stp_rc = ioctl(s_stpwmt_fd, MTK_WMT_IOCTL_SET_STP_MODE, stp_mode);
-    mt_logf("wmt_launcher: SET_STP_MODE(0x%lx) -> rc=%d errno=%d\n",
+    mt_logf("wmt_launcher: SET_STP_MODE(0x%lx BTIF_FULL) -> rc=%d errno=%d\n",
             stp_mode, stp_rc, (stp_rc < 0) ? errno : 0);
     if (stp_rc != 0) {
-        stp_mode = (2UL << 4) | 4UL;
+        stp_mode = (1UL << 4) | 3UL;
         stp_rc = ioctl(s_stpwmt_fd, MTK_WMT_IOCTL_SET_STP_MODE, stp_mode);
-        mt_logf("wmt_launcher: SET_STP_MODE(0x%lx) fallback -> rc=%d errno=%d\n",
+        mt_logf("wmt_launcher: SET_STP_MODE(0x%lx BTIF_MAND) fallback -> rc=%d errno=%d\n",
                 stp_mode, stp_rc, (stp_rc < 0) ? errno : 0);
     }
 
@@ -2316,11 +2341,8 @@ static int mt_wmt_launcher_init(void) {
     mt_logf("wmt_launcher: MERGE_IF_CTRL(0x6580) -> rc=%d errno=%d\n",
             mif_rc, (mif_rc < 0) ? errno : 0);
 
-    int pnum_rc = ioctl(s_stpwmt_fd, MTK_WMT_IOCTL_SET_PATCH_NUM, (unsigned long)1);
-    mtk_wmt_patch_info_t pinfo;
-    mt_wmt_fill_patch_info(&pinfo);
-    int pinfo_rc = ioctl(s_stpwmt_fd, MTK_WMT_IOCTL_SET_PATCH_INFO, &pinfo);
-    mt_logf("wmt_launcher: SET_PATCH_NUM(1)=%d SET_PATCH_INFO=%d\n", pnum_rc, pinfo_rc);
+    int pinfo_rc = mt_wmt_send_all_patches(s_stpwmt_fd);
+    int pnum_rc = pinfo_rc;
 
     if (!s_wmt_launcher_tid_started) {
         pthread_t tid;
@@ -6198,6 +6220,24 @@ static void mt_pid1_mount_early(void) {
     mkdir("/etc", 0755);
     if (!mt_path_exists("/etc/resolv.conf")) {
         symlink("/tmp/resolv.conf", "/etc/resolv.conf");
+    }
+    /* WebKit2GTK + Xvfb + BusyBox runtime symlinks on rootfs */
+    if (mt_path_exists("/system/webkit/bin/busybox")) {
+        mkdir("/bin", 0755);
+        symlink("/system/webkit/bin/busybox", "/bin/sh");
+        mkdir("/usr", 0755);
+        mkdir("/usr/bin", 0755);
+        mkdir("/usr/share", 0755);
+        mkdir("/usr/share/X11", 0755);
+        mkdir("/usr/libexec", 0755);
+        symlink("/system/webkit/usr/bin/xkbcomp", "/usr/bin/xkbcomp");
+        symlink("/system/webkit/usr/share/X11/xkb", "/usr/share/X11/xkb");
+        symlink("/system/webkit/usr/libexec/webkit2gtk-4.1", "/usr/libexec/webkit2gtk-4.1");
+        symlink("/system/webkit/etc/ssl", "/etc/ssl");
+        symlink("/system/webkit/etc/fonts", "/etc/fonts");
+        symlink("/system/webkit/lib/ld-musl-armhf.so.1", "/lib/ld-musl-armhf.so.1");
+        mkdir("/dev/shm", 01777);
+        chmod("/dev/shm", 01777);
     }
     if (!mt_path_exists("/tmp/resolv.conf")) {
         FILE *rf = fopen("/tmp/resolv.conf", "w");

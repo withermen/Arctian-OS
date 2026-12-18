@@ -127,6 +127,7 @@ static const mob_app_def_t k_mob_apps[] = {
     { "terminal",       "Terminal",         0,                                   SVG_TERMINAL,    0x262B36u, 0x0B0F17u, 0 },
     { "hesap",          "Hesap Makinesi",   0,                                   SVG_MOB_CALC,    0x3B82F6u, 0x1D4ED8u, 1 },
     { "medya",          "Medya",            0,                                   SVG_MEDIA,       0x38BDF8u, 0x2563EBu, 0 },
+    { "blockblast",     "Block Blast",      0,                                   SVG_MOB_WLF,     0x38BDF8u, 0x1D4ED8u, 0 },
 };
 
 #define MOB_APP_COUNT     ((int)(sizeof(k_mob_apps) / sizeof(k_mob_apps[0])))
@@ -873,27 +874,14 @@ static void mob_webkit_launch(void) {
         }
     }
 
-    if (mob_fs_stat_any("/webkit.elf", 0, 0, 0)) {
+    if (mob_fs_stat_any("/webkit.wlf", 0, 0, 0)) {
         arctian_shell_launch("browser");
         return;
     }
 
     int idx = app_idx_by_name("browser");
-    const arctian_app_t *ba = (idx >= 0) ? app_get(idx) : 0;
-    if (ba && ba->entry) {
-        int sw = 0, sh = 0;
-        mob_active_dims(&sw, &sh);
-        if (sw <= 0) sw = 480;
-        if (sh <= 0) sh = 800;
-        lv_obj_t *win = create_window("Arctian WebKit", sw, sh);
-        if (!win) return;
-        lv_obj_t *body = lv_obj_create(win);
-        lv_obj_remove_style_all(body);
-        lv_obj_set_size(body, lv_obj_get_width(win), lv_obj_get_height(win));
-        lv_obj_set_pos(body, 0, 0);
-        lv_obj_set_scrollable(body, false);
-        lv_obj_set_user_flag(body, 2, true);
-        ba->entry(body, g_asi);
+    if (idx >= 0) {
+        open_registry_app(idx);
         mobile_shell_adapt_now();
         return;
     }
@@ -1369,6 +1357,95 @@ static void mob_kb_style(lv_obj_t *kb) {
     lv_obj_set_style_text_color(kb, lv_color_hex(0xFFFFFFu), LV_PART_ITEMS | LV_STATE_PRESSED);
 }
 
+static const char *const k_mob_kb_lc_map[] = {
+    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "Sil", "\n",
+    "ABC", "z", "x", "c", "v", "b", "n", "m", ".", "Git", "\n",
+    "1#?", "/", " ", "-", "_", "Kapat", ""
+};
+static const lv_buttonmatrix_ctrl_t k_mob_kb_lc_ctrl[] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2, 1, 1, 1, 1, 1, 1, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2, 1, 5, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2
+};
+
+static const char *const k_mob_kb_uc_map[] = {
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", "Sil", "\n",
+    "abc", "Z", "X", "C", "V", "B", "N", "M", ".", "Git", "\n",
+    "1#?", "/", " ", "-", "_", "Kapat", ""
+};
+static const lv_buttonmatrix_ctrl_t k_mob_kb_uc_ctrl[] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2, 1, 1, 1, 1, 1, 1, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2, 1, 5, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2
+};
+
+static const char *const k_mob_kb_sp_map[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "@", "#", "$", "%", "&", "*", "(", ")", "-", "Sil", "\n",
+    "abc", "+", "=", "/", ":", ";", "!", "?", ".", "Git", "\n",
+    "ABC", "_", " ", ",", "\"", "Kapat", ""
+};
+static const lv_buttonmatrix_ctrl_t k_mob_kb_sp_ctrl[] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2, 1, 1, 1, 1, 1, 1, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2, 1, 5, 1, 1, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2
+};
+
+static void mob_kb_custom_val_cb(lv_event_t *e) {
+    lv_obj_t *kb = lv_event_get_target(e);
+    if (!kb || !s_mob_kb_ta || !lv_obj_is_valid(s_mob_kb_ta)) return;
+    uint32_t bid = lv_buttonmatrix_get_selected_button(kb);
+    if (bid == LV_BUTTONMATRIX_BUTTON_NONE) return;
+    const char *txt = lv_buttonmatrix_get_button_text(kb, bid);
+    if (!txt) return;
+
+    if (lv_strcmp(txt, "Sil") == 0) {
+        lv_textarea_delete_char(s_mob_kb_ta);
+        lv_event_stop_processing(e);
+        return;
+    }
+    if (lv_strcmp(txt, "Git") == 0) {
+        lv_obj_t *ta = s_mob_kb_ta;
+        mobile_shell_kb_hide();
+        if (ta && lv_obj_is_valid(ta)) {
+            lv_obj_send_event(ta, LV_EVENT_READY, NULL);
+        }
+        lv_event_stop_processing(e);
+        return;
+    }
+    if (lv_strcmp(txt, "Kapat") == 0) {
+        lv_obj_t *ta = s_mob_kb_ta;
+        mobile_shell_kb_hide();
+        if (ta && lv_obj_is_valid(ta)) {
+            lv_obj_send_event(ta, LV_EVENT_CANCEL, NULL);
+        }
+        lv_event_stop_processing(e);
+        return;
+    }
+    if (lv_strcmp(txt, "ABC") == 0) {
+        lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_UPPER);
+        lv_event_stop_processing(e);
+        return;
+    }
+    if (lv_strcmp(txt, "abc") == 0) {
+        lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+        lv_event_stop_processing(e);
+        return;
+    }
+    if (lv_strcmp(txt, "1#?") == 0) {
+        lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_SPECIAL);
+        lv_event_stop_processing(e);
+        return;
+    }
+    lv_textarea_add_text(s_mob_kb_ta, txt);
+    lv_event_stop_processing(e);
+}
+
 static void mob_kb_del_cb(lv_event_t *e) {
     (void)e;
     s_mob_kb    = 0;
@@ -1418,8 +1495,13 @@ void mobile_shell_kb_attach(lv_obj_t *ta) {
     if (!s_mob_kb || !lv_obj_is_valid(s_mob_kb)) {
         s_mob_kb = lv_keyboard_create(top_layer);
         if (!s_mob_kb) return;
+        lv_obj_remove_event_cb(s_mob_kb, lv_keyboard_def_event_cb);
+        lv_keyboard_set_map(s_mob_kb, LV_KEYBOARD_MODE_TEXT_LOWER, k_mob_kb_lc_map, k_mob_kb_lc_ctrl);
+        lv_keyboard_set_map(s_mob_kb, LV_KEYBOARD_MODE_TEXT_UPPER, k_mob_kb_uc_map, k_mob_kb_uc_ctrl);
+        lv_keyboard_set_map(s_mob_kb, LV_KEYBOARD_MODE_SPECIAL,    k_mob_kb_sp_map, k_mob_kb_sp_ctrl);
         mob_kb_style(s_mob_kb);
         lv_keyboard_set_mode(s_mob_kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+        lv_obj_add_event_cb(s_mob_kb, mob_kb_custom_val_cb, LV_EVENT_VALUE_CHANGED, 0);
         lv_obj_add_event_cb(s_mob_kb, mob_kb_event_cb, LV_EVENT_READY, 0);
         lv_obj_add_event_cb(s_mob_kb, mob_kb_event_cb, LV_EVENT_CANCEL, 0);
         lv_obj_add_event_cb(s_mob_kb, mob_kb_del_cb, LV_EVENT_DELETE, 0);

@@ -483,21 +483,21 @@ void open_registry_app(int idx) {
             lv_obj_move_foreground(r->win);
             return;
         }
-        /* WPE WebKit tarayicisi (C:/webkit.elf) diskte mevcutsa dogrudan onu
-         * baslat; yoksa temiz bir uyari penceresi goster. */
+        /* Masaustu Ring-3 WebKit tarayicisi (.wlf) mevcutsa onu baslat;
+         * mobil (ARCTIAN_MOBILE_BUILD / __linux__) veya yoksa gomulu Arctian WebKit arayuzunu ac. */
+#if !defined(ARCTIAN_MOBILE_BUILD) && !defined(__linux__)
         if (title_eq(a0->name, "browser")) {
-            if (focus_win_by_prefix("Arctian Browser")) return;
+            if (focus_win_by_prefix("Arctian Browser") || focus_win_by_prefix("Arctian WebKit")) return;
             if (g_asi && g_asi->posix && g_asi->posix->spawn_elf_path &&
-                afs_elf_exists("/webkit.elf")) {
+                afs_elf_exists("/webkit.wlf")) {
                 dsk_loading_show("Tarayıcı başlatılıyor...");
-                char *wk_argv[2] = { "/webkit.elf", 0 };
-                if (g_asi->posix->spawn_elf_path("/webkit.elf", wk_argv, 1) >= 0)
+                char *wk_argv[2] = { "/webkit.wlf", 0 };
+                if (g_asi->posix->spawn_elf_path("/webkit.wlf", wk_argv, 1) >= 0)
                     return;
                 dsk_loading_hide();
             }
-            show_error_window("Tarayıcı", "Arctian Web Tarayıcısı (C:/webkit.elf) bulunamadı.");
-            return;
         }
+#endif
         /* Ring-3 izole .wlf masaustu uygulamalari: C:/apps/ uzerinde mevcutsa
          * dogrudan spawn_elf_path ile ac; yoksa gomulu LVGL surumune dus. */
         if (idx < arctian_app_count &&

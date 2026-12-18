@@ -55,6 +55,7 @@ sdk/examples/*/*.wlf
 # Gizli imzalama anahtarlari depoya girmez; tools/ derleme ve CI betikleri izlenir
 tools/keys/
 tools/keys/*.txt
+certs/*.key
 *.pem
 *.key
 *.pfx
